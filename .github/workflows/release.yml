@@ -1,0 +1,125 @@
+name: 发版
+
+# Pushing a tag such as v1.2.3 on main publishes the server archives and the
+# signed TV app in one GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: 发版 · 校验版本
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: check
+        run: |
+          number='(0|[1-9][0-9]{0,2})'
+          if [[ ! $GITHUB_REF_NAME =~ ^v$number\.$number\.$number$ ]]; then
+            echo "::error::The tag must look like v1.2.3, each number at most 999."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit is not on main."
+            exit 1
+          fi
+          # Android refuses to install a lower version over a higher one.
+          newest=$(git tag --list | grep -E "^v$number\.$number\.$number$" | sort -V | tail -n 1)
+          if [[ $newest != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::$newest already exists and is newer."
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: 检查
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  app:
+    name: TV app · 签名打包
+    needs: [version, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+        with:
+          cache: "" # Nothing written by another run gets near the signing key.
+      - name: Build and sign
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LIVE_LAUNCHER_KEYSTORE_BASE64 }}
+          LIVE_LAUNCHER_KEYSTORE: ${{ runner.temp }}/release.jks
+          LIVE_LAUNCHER_KEYSTORE_PASSWORD: ${{ secrets.LIVE_LAUNCHER_KEYSTORE_PASSWORD }}
+          LIVE_LAUNCHER_KEY_ALIAS: ${{ secrets.LIVE_LAUNCHER_KEY_ALIAS }}
+          LIVE_LAUNCHER_KEY_PASSWORD: ${{ secrets.LIVE_LAUNCHER_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          for name in KEYSTORE_BASE64 LIVE_LAUNCHER_KEYSTORE_PASSWORD LIVE_LAUNCHER_KEY_ALIAS; do
+            if [[ -z ${!name} ]]; then
+              echo "::error::A signing secret is missing ($name). See android/README.md."
+              exit 1
+            fi
+          done
+          trap 'rm -f "$LIVE_LAUNCHER_KEYSTORE"' EXIT
+          (umask 077; base64 --decode <<< "$KEYSTORE_BASE64" > "$LIVE_LAUNCHER_KEYSTORE")
+          unset KEYSTORE_BASE64
+          ./gradlew --no-daemon :app:assembleRelease "-PliveLauncher.version=$VERSION"
+      - name: Verify the APK
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk live-launcher.apk
+          .github/scripts/check-apk.sh live-launcher.apk "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          path: live-launcher.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: 发版 · 发布
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create the release
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          files=(live-launcher.apk tvb-transfer-linux-amd64.tar.gz
+            tvb-transfer-linux-arm64.tar.gz tvb-transfer-windows-amd64.zip)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --generate-notes "${files[@]}" SHA256SUMS.txt

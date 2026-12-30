@@ -1,0 +1,20 @@
+name: Set up the Android toolchain
+description: JDK and the SDK packages that android/app needs
+inputs:
+  cache:
+    description: Cache Gradle downloads ("gradle"), or empty for none
+    default: gradle
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "21"
+        cache: ${{ inputs.cache }}
+    - name: Install SDK packages
+      shell: bash
+      run: |
+        set +o pipefail # "yes" ends with SIGPIPE
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+          "platform-tools" "platforms;android-37.0" "build-tools;36.0.0" > /dev/null

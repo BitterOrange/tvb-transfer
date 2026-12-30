@@ -35,10 +35,37 @@ keytool -genkeypair -v -keystore ~/keys/live-launcher.jks -alias live-launcher -
 | `LIVE_LAUNCHER_KEY_PASSWORD`（可省略，默认同上面的密码） | `liveLauncher.keyPassword` |
 
 ```bash
-./gradlew :app:assembleRelease
+./gradlew :app:assembleRelease -PliveLauncher.version=1.2.3
 ```
 
-输出为 `app/build/outputs/apk/release/app-release.apk`。未配置签名时构建会失败，不会退回 debug 签名。**keystore 和密码至少备份两处**：丢失后无法升级，只能先恢复原生桌面再卸载重装。每次发布都要增大 `app/build.gradle.kts` 里的 `versionCode`。
+输出为 `app/build/outputs/apk/release/app-release.apk`。未配置签名时构建会失败，不会退回 debug 签名。**keystore 和密码至少备份两处**：丢失后无法升级，只能先恢复原生桌面再卸载重装。
+
+版本号由 `-PliveLauncher.version` 指定（省略时为 `1.0.0`），`versionCode` 自动换算为"主 × 1000000 + 次 × 1000 + 修订"。新版本必须大于电视上已装的版本，否则无法覆盖安装。
+
+### 由 GitHub 自动签名发布
+
+推送 `v1.2.3` 形式的标签后，[发版流程](../.github/workflows/release.yml)会构建、签名并发布 `live-launcher.apk`。先在仓库的 **Settings → Environments** 新建名为 `release` 的环境，在 **Deployment branches and tags** 中只允许标签 `v*`，再添加以下 Environment secrets：
+
+| Secret | 内容 |
+| --- | --- |
+| `LIVE_LAUNCHER_KEYSTORE_BASE64` | keystore 文件的 Base64 |
+| `LIVE_LAUNCHER_KEYSTORE_PASSWORD` | keystore 密码 |
+| `LIVE_LAUNCHER_KEY_ALIAS` | 密钥别名，例如 `live-launcher` |
+| `LIVE_LAUNCHER_KEY_PASSWORD` | 可省略，默认同 keystore 密码 |
+
+生成 Base64 文件，把内容粘贴到 Secret 后立即删除该文件：
+
+```bash
+base64 -w0 ~/keys/live-launcher.jks > ~/keys/live-launcher.b64
+```
+
+Windows PowerShell：
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\keys\live-launcher.jks")) | Set-Clipboard
+```
+
+本地构建和自动发布必须使用同一个 keystore。流程摘要会显示签名证书的 SHA-256，每次发布应当相同。
 
 ## 代码结构
 

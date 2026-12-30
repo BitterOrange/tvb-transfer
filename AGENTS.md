@@ -75,6 +75,10 @@
 | `issue-renew-cert.ps1` / `issue-renew-cert.sh` | lego v5 + AliDNS 证书签发/续期/计划任务 |
 | `deploy/systemd/tvb-transfer-renew.{service,timer}` | Linux 续期 timer 模板（由 `.sh --mode schedule` 渲染） |
 | `android/` | Google TV 桌面客户端"直播桌面"（Kotlin + Media3），结构见 [android/README.md](android/README.md)；不进入 Go 发布包 |
+| `.github/workflows/ci.yml` | PR 与 `main` 的检查、测试和构建；同时被发版流程复用 |
+| `.github/workflows/release.yml` | 推送 `vX.Y.Z` 标签后签名 TV app，并与服务端一起发布到 GitHub Release |
+| `.github/actions/setup-android/`、`.github/scripts/check-apk.sh` | CI 的 Android 工具链安装；检查 APK 的签名、包名、版本和 HOME 声明 |
+| `.github/rulesets/main.json` | `main` 分支保护规则，由仓库管理员在网页导入 |
 | `config.example.json` | 公开配置模板（发布包中作为 `config.json`） |
 | `README.md` / `CERTIFICATES.md` / `THIRD_PARTY_NOTICES.txt` / `LICENSE` | 用户文档、证书文档、第三方许可、本项目 MIT 许可 |
 
@@ -145,6 +149,11 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
   ```
 
 - 发布：`go run ./tools/release`（Windows 用 `.\build-release.ps1`），输出到 `dist/`：`tvb-transfer-windows-amd64.zip`、`tvb-transfer-linux-amd64.tar.gz`、`tvb-transfer-linux-arm64.tar.gz`、`SHA256SUMS.txt`。发布包按**明确文件列表**打包（见 `tools/release/main.go` 的 `releaseFiles`），`config.example.json` 作为 `config.json` 放入，从不读取本地 `config.json`、证书、账号或凭据。新增需要随包分发的文件时，同步修改该列表及 `tools/release/main_test.go`。
+- CI 与发版（使用说明见 README"持续集成与发版"）：
+  - 任务名统一为"目标 · 任务"。`.github/rulesets/main.json` 按任务名要求检查通过，**改名、增删任务时两处同步修改**，并提醒管理员更新已导入的规则，否则 PR 无法合并。
+  - 第三方 action 固定到完整提交号并注明版本；只使用 `actions/*` 官方 action。
+  - TV app 的签名密钥只存在于 `release` 环境的 Secrets，只有"TV app · 签名打包"能读取；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
+  - 推送标签会公开发布，只有用户明确要求时才能推送。
 - 服务安装（详见 README"安装为系统服务"）：
 
   ```powershell

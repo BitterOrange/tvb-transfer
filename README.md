@@ -6,6 +6,8 @@ Go 实现的 HTTPS/HLS 转发服务。官方接口、音视频清单、分片及
 
 ## 独立发布包
 
+正式版本在 [Releases](https://github.com/BitterOrange/tvb-transfer/releases) 页面下载，包含下列服务端压缩包、电视桌面 app `live-launcher.apk` 和 `SHA256SUMS.txt`。从源码构建时，服务端文件输出到 `dist/`：
+
 | 文件 | 平台 |
 | --- | --- |
 | `dist/tvb-transfer-windows-amd64.zip` | Windows x64 |
@@ -296,10 +298,10 @@ adb shell "dumpsys wifi | grep -o 'cname=[^ ]*' | sort -u"
 
 ### 2. 安装并配置
 
-安装时看着电视屏幕，Play 保护机制可能弹窗等待确认。以后升级也用同一条命令，必须使用同一签名：
+安装时看着电视屏幕，Play 保护机制可能弹窗等待确认。以后升级也用同一条命令，必须使用同一签名。`live-launcher.apk` 从 Releases 页面下载；自己构建的文件名是 `app-release.apk`：
 
 ```bash
-adb install -r app-release.apk
+adb install -r live-launcher.apk
 ```
 
 打开 app，画面会显示"还没有设置好"。写入配置期间保持它在前台，否则系统可能在保存完成前结束后台进程：
@@ -446,6 +448,25 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer.exe .
 ```
 
 Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示先停止）。跨平台发布命令为 `go run ./tools/release`，固定 `CGO_ENABLED=0`，输出到 `dist`；打包时把 `config.example.json` 作为 `config.json` 放入压缩包，从不读取本地 `config.json`。工具检查 PE／ELF 架构、Linux 无动态解释器依赖以及压缩包执行权限。在 Windows 上完成交叉编译不等于已在真实 Linux 环境执行验证。
+
+## 持续集成与发版
+
+任务统一命名为"目标 · 任务"，例如"服务端 · 构建"。
+
+- **[CI](.github/workflows/ci.yml)**：每个 PR 和合并到 `main` 后运行。服务端做格式与静态检查，在 Linux x64、Linux ARM64、Windows x64 上测试，并打包三个平台；TV app 做单元测试、Lint 和构建。服务端压缩包可在运行页面下载，保留 14 天。
+- **[发版](.github/workflows/release.yml)**：推送 `v1.2.3` 形式的标签后，重新运行全部检查，再签名 TV app，并把服务端和 TV app 发布到同一个 Release。标签必须指向 `main` 上的提交，且大于已有版本。
+
+首次发版前先配置签名密钥，见 [android/README.md](android/README.md#由-github-自动签名发布)；缺少密钥时发版会失败，不会发布未签名的 app。
+
+```bash
+git switch main && git pull
+```
+
+```bash
+git tag v1.2.3 && git push origin v1.2.3
+```
+
+**分支保护**：规则保存在 [`.github/rulesets/main.json`](.github/rulesets/main.json)，在 **Settings → Rules → Rulesets → New ruleset → Import a ruleset** 导入后生效。启用后 `main` 只能通过 PR 修改，必须通过全部 CI 检查并解决所有评论，禁止强推和删除。不要求他人审批，对管理员同样生效。
 
 ## 许可
 

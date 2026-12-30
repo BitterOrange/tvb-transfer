@@ -16,6 +16,13 @@ val signingAlias = signingValue("LIVE_LAUNCHER_KEY_ALIAS", "liveLauncher.keyAlia
 val signingPassword = signingValue("LIVE_LAUNCHER_KEY_PASSWORD", "liveLauncher.keyPassword") ?: keystorePassword
 val canSignRelease = keystorePath != null && keystorePassword != null && signingAlias != null
 
+// The release workflow passes the version of the tag. The code follows from the
+// name, so that a newer version always installs over an older one.
+val appVersion = providers.gradleProperty("liveLauncher.version").getOrElse("1.0.0")
+val appVersionCode = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})""").matchEntire(appVersion)
+    ?.destructured?.let { (major, minor, patch) -> major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt() }
+    ?: throw GradleException("liveLauncher.version must look like 1.2.3, each number at most 999")
+
 android {
     namespace = "io.github.bitterorange.livelauncher"
     compileSdk = 37
@@ -24,8 +31,8 @@ android {
         applicationId = "io.github.bitterorange.livelauncher"
         minSdk = 34
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersion
     }
 
     signingConfigs {
