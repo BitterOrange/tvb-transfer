@@ -1,10 +1,16 @@
 name: Release
+run-name: Release ${{ inputs.version }}
 
-# Pushing a tag such as v1.2.3 on main publishes the server archives and the
-# signed TV app in one GitHub release.
+# Run by hand on main. Checks, signs and publishes the server archives and the
+# TV app in one GitHub release. The tag is created with the release, so a run
+# that fails leaves no tag behind.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 1.2.3
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -30,23 +36,26 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - id: check
+        env:
+          INPUT: ${{ inputs.version }}
         run: |
+          version=${INPUT#v}
           number='(0|[1-9][0-9]{0,2})'
-          if [[ ! $GITHUB_REF_NAME =~ ^v$number\.$number\.$number$ ]]; then
-            echo "::error::The tag must look like v1.2.3, each number at most 999."
+          if [[ ! $version =~ ^$number\.$number\.$number$ ]]; then
+            echo "::error::The version must look like 1.2.3, each number at most 999."
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::The tagged commit is not on main."
+          if [[ $GITHUB_REF != refs/heads/main ]]; then
+            echo "::error::Releases are made from main only."
             exit 1
           fi
           # Android refuses to install a lower version over a higher one.
-          newest=$(git tag --list --merged origin/main | grep -E "^v$number\.$number\.$number$" | sort -V | tail -n 1)
-          if [[ $newest != "$GITHUB_REF_NAME" ]]; then
-            echo "::error::$newest already exists and is newer."
+          newest=$( (git tag --list; echo "v$version") | grep -E "^v$number\.$number\.$number$" | sort -V | tail -n 1)
+          if [[ $newest != "v$version" ]] || git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "::error::$newest already exists. Choose a higher version."
             exit 1
           fi
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   checks:
     name: Checks
@@ -101,7 +110,7 @@ jobs:
 
   publish:
     name: Release · Publish
-    needs: app
+    needs: [version, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -116,17 +125,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.version.outputs.version }}
         run: |
           files=(live-launcher.apk tvb-transfer-linux-amd64.tar.gz
             tvb-transfer-linux-arm64.tar.gz tvb-transfer-windows-amd64.zip)
           sha256sum "${files[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
           # Re-running this job later does not repeat the first check.
-          newest=$({ gh release list --limit 100 --json tagName --jq '.[].tagName'; echo "$GITHUB_REF_NAME"; } |
+          newest=$({ gh release list --limit 100 --json tagName --jq '.[].tagName'; echo "$TAG"; } |
             grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          if [[ $newest != "$GITHUB_REF_NAME" ]]; then
+          if [[ $newest != "$TAG" ]]; then
             echo "::error::$newest is already released and is newer."
             exit 1
           fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" \
             --generate-notes "${files[@]}" SHA256SUMS.txt
