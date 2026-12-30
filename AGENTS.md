@@ -4,7 +4,7 @@
 
 ## 1. 项目概述与目标
 
-- **用途**：转发 TVB 无线新闻台（`https://news.tvb.com/tc/live/C`）的 HLS 直播，供家中电视/播放器（VLC 3.0.24、mpv，以及规划中的 Google TV 桌面客户端）稳定观看。
+- **用途**：转发 TVB 无线新闻台（`https://news.tvb.com/tc/live/C`）的 HLS 直播，供家中电视/播放器（VLC 3.0.24、mpv，以及 `android/` 中的 Google TV 桌面客户端）稳定观看。
 - **只转发，不转码**：程序不编码、不解码、不修改分片字节和 PTS/DTS；只改写播放列表中的 URL、选择画质并对齐音视频起播点。
 - **上游统一走代理**：官方接口、主/子清单、分片、密钥全部经过 `proxy`（默认 `http://127.0.0.1:7897`）。
 - **安全默认开启**：默认 **HTTPS + 独立账号 Basic 认证（Argon2id）**。缺少证书或可用账号时拒绝启动，绝不回退为公开 HTTP；`auth.enabled` 要求 `tls.enabled`。
@@ -74,6 +74,11 @@
 | `enable-public-access.ps1` | Windows 防火墙：按 `listen_port` 只放行本程序的入站 TCP |
 | `issue-renew-cert.ps1` / `issue-renew-cert.sh` | lego v5 + AliDNS 证书签发/续期/计划任务 |
 | `deploy/systemd/tvb-transfer-renew.{service,timer}` | Linux 续期 timer 模板（由 `.sh --mode schedule` 渲染） |
+| `android/` | Google TV 桌面客户端"直播桌面"（Kotlin + Media3），结构见 [android/README.md](android/README.md)；不进入 Go 发布包 |
+| `.github/workflows/ci.yml` | PR 与 `main` 的检查、测试和构建；同时被发版流程复用 |
+| `.github/workflows/release.yml` | 推送 `vX.Y.Z` 标签后签名 TV app，并与服务端一起发布到 GitHub Release |
+| `.github/actions/setup-android/`、`.github/scripts/check-apk.sh` | CI 的 Android 工具链安装；检查 APK 的签名、包名、版本和 HOME 声明 |
+| `.github/rulesets/main.json` | `main` 分支保护规则，由仓库管理员在网页导入 |
 | `config.example.json` | 公开配置模板（发布包中作为 `config.json`） |
 | `README.md` / `CERTIFICATES.md` / `THIRD_PARTY_NOTICES.txt` / `LICENSE` | 用户文档、证书文档、第三方许可、本项目 MIT 许可 |
 
@@ -118,7 +123,8 @@
 | `.acme/`、`.acme-staging/` | lego ACME 账号与证书状态 | **否** |
 | `logs/` | Windows 服务日志 | **否** |
 | `dist/`、`*.exe`、`/tvb-transfer`、`lego`、`lego.exe`、`.tools/` | 构建产物与工具 | **否** |
-| `android/**/build/`、`android/.gradle/`、`android/local.properties`、`*.jks`、`*.keystore` | 未来 Android 客户端构建产物与签名密钥 | **否** |
+| `android/**/build/`、`android/.gradle/`、`android/.kotlin/`、`android/local.properties`、`*.apk`、`*.aab` | Android 客户端构建产物与本地设置 | **否** |
+| `*.jks`、`*.keystore`、`*.p12`、`*.pfx`、`keystore.properties`、`tv.json` | Android 签名密钥、含播放密码的配置文件 | **否** |
 
 旧版本使用 `certs/`、`users.json`，`.gitignore` 中仍保留这些旧路径作为安全网；迁移说明见 README"从旧版本迁移"。
 
@@ -136,7 +142,19 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 ```
 
 - 提交前以上命令必须全部通过。Windows 专属代码（`service_windows.go`）在 Linux 上只能做编译检查，不能代替真机验证；同理，在 Windows 上交叉编译 Linux 包不等于在 Linux 上实际运行过。
+- Android 客户端（改动 `android/` 时必须全部通过；需要 JDK 17+ 与 Android SDK，见 [android/README.md](android/README.md)）：
+
+  ```bash
+  cd android && ./gradlew :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:assembleDebug
+  ```
+
 - 发布：`go run ./tools/release`（Windows 用 `.\build-release.ps1`），输出到 `dist/`：`tvb-transfer-windows-amd64.zip`、`tvb-transfer-linux-amd64.tar.gz`、`tvb-transfer-linux-arm64.tar.gz`、`SHA256SUMS.txt`。发布包按**明确文件列表**打包（见 `tools/release/main.go` 的 `releaseFiles`），`config.example.json` 作为 `config.json` 放入，从不读取本地 `config.json`、证书、账号或凭据。新增需要随包分发的文件时，同步修改该列表及 `tools/release/main_test.go`。
+- CI 与发版（使用说明见 README"持续集成与发版"）：
+  - 任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。`.github/rulesets/main.json` 按任务名要求检查通过，**改名、增删任务时两处同步修改**，并提醒管理员更新已导入的规则，否则 PR 无法合并。
+  - 第三方 action 固定到完整提交号并注明版本；只使用 `actions/*` 官方 action。
+  - TV app 的签名密钥只存在于 `release` 环境的 Secrets，仅供"TV App · Sign"使用，读取前需仓库所有者批准；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
+  - Windows 测试任务按名字排除 3 个只适用于 Linux 路径的 systemd 测试，它们在两个 Linux 任务中运行。
+  - 推送标签会公开发布，只有用户明确要求时才能推送。
 - 服务安装（详见 README"安装为系统服务"）：
 
   ```powershell
@@ -165,9 +183,19 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 - 代码风格：gofmt；小而专注的文件；新逻辑配测试；系统交互（命令执行、时钟、环境变量、文件重命名等）做成可注入字段以便测试。注释用英文，用户文档用中文。
 - 修改服务/续期行为时注意 Windows 与 Linux 双平台对称（参数命名：PowerShell `-CamelCase`，Bash `--kebab-case`）。
 
-## 6. 后续任务：Google TV 桌面（launcher）客户端
+## 6. Google TV 桌面（launcher）客户端
 
-> **状态：尚未开始实现。** 建议放在仓库 `android/` 子目录。播放地址使用本服务的 `https://<域名>:<端口>/hls/live.m3u8`，并支持 HTTP Basic 认证；**凭据存储在设备上（例如加密的应用私有存储），不得写入 URL**。播放器需在主清单、子清单、密钥和分片的后续请求中复用同一凭据（本服务所有资源都在 `/hls/` 下且都需要认证）。
+> **状态：代码已实现（`android/`，应用名"直播桌面 Live Launcher"，包名 `io.github.bitterorange.livelauncher`），已在 Google TV 模拟器（Android 14）上走通主要流程，等待真机验收。** 部署步骤和真机检查表见 README"Google TV 桌面客户端（直播桌面）"，构建、签名和代码结构见 [android/README.md](android/README.md)。
+
+实现中已经确定、修改时应保持的决定：
+
+- **停用一个包不够**：据社区记录，在 Google TV Streamer 上只停用 `launcherx` 时 Home 会被 `setupwraith` 抢走，因此 README 要求依次停用 `audioproxy`、`setupwraith`、`launcherx`，恢复顺序相反。下方任务说明原文中的单条命令已被 README 的步骤取代。
+- **凭据**：`EncryptedSharedPreferences` 已废弃，改用 Android Keystore AES-GCM；通过受 `DUMP` 权限保护的 ContentProvider 从标准输入写入，不接受 Intent extras，不能读回。
+- **认证头**只发给配置的 scheme/host/port，禁止重定向；其他来源在连接前拒绝。
+- **401 至少等 60 秒、429 遵守 `Retry-After`**，Home、唤醒、网络恢复和看门狗都不能绕过。改动服务端 `auth.go` 的限流或 `Retry-After` 时，需同步检查 `android/.../network/AuthGate.kt`。
+- **服务端重启后旧分片地址返回 403**（HMAC 密钥是进程随机值），客户端据此重新拉取主清单；改动 `/hls/asset` 的状态码会影响恢复。
+- **音轨**：默认播放上游标为 `DEFAULT` 的音轨（与 `sync.go` 计算起播锚点所用的一致），维护页可切换并记住。TVB 两条音轨的真实名称尚未确认，不要写死"粤语"。
+- **崩溃恢复**依赖系统重启 HOME 应用，不使用 `AlarmManager` 或守护进程；连续 3 次启动后在 90 秒内异常结束即进入安全模式（与能否播放无关，断网不算崩溃）。
 
 以下为用户提供的任务说明，完整收录：
 
@@ -238,7 +266,7 @@ adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx
 adb shell pm enable com.google.android.apps.tv.launcherx
 ```
 
-请把这两条命令写进项目的 README 或部署文档。（已写入 README"Google TV 桌面客户端（规划中）"一节。）
+请把这两条命令写进项目的 README 或部署文档。（已写入 README"Google TV 桌面客户端（直播桌面）"一节；实际需要停用三个包，以 README 为准。）
 
 #### 尚未验证、需要在真机上确认的事项
 

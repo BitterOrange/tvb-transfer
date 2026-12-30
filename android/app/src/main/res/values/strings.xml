@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">直播桌面</string>
+    <string name="app_full_name">直播桌面 Live Launcher</string>
+
+    <string name="status_connecting">正在连接…</string>
+    <string name="status_buffering">画面稍等一下…</string>
+    <string name="status_starting">正在启动，请稍等…</string>
+    <string name="status_needs_setup">还没有设置好\n请联系家人</string>
+    <string name="status_safe_mode">正在恢复，请稍等…</string>
+    <string name="status_no_action">不用操作，会自动恢复</string>
+    <string name="status_retry_in">%1$d 秒后自动重试</string>
+
+    <string name="failure_network">网络断开了，正在重新连接</string>
+    <string name="failure_server">服务器暂时没有信号</string>
+    <string name="failure_stalled">画面中断了，正在恢复</string>
+    <string name="failure_busy">服务器忙，请稍等</string>
+    <string name="failure_account">账号需要检查\n请联系家人</string>
+    <string name="failure_clock">正在校准时间，请稍等</string>
+    <string name="failure_clock_long">时间或证书有问题\n请联系家人</string>
+    <string name="failure_tls">服务器证书或地址有问题\n请联系家人</string>
+
+    <string name="maintenance_title">维护</string>
+    <string name="maintenance_resume">继续播放</string>
+    <string name="maintenance_settings">系统设置</string>
+    <string name="maintenance_server">服务器与账号</string>
+    <string name="maintenance_audio">音轨</string>
+    <string name="maintenance_diagnostics">诊断信息</string>
+    <string name="back">返回</string>
+    <string name="settings_unavailable">这台设备没有打开系统设置的入口</string>
+
+    <string name="form_url">播放地址</string>
+    <string name="form_url_hint">https://tvb.example.com:8443/hls/live.m3u8</string>
+    <string name="form_username">用户名</string>
+    <string name="form_password">密码</string>
+    <string name="form_password_keep_hint">不修改请留空</string>
+    <string name="form_save">保存</string>
+    <string name="form_saving">正在保存…</string>
+    <string name="form_saved">已保存</string>
+    <string name="form_failed">保存失败，请重试（%1$s）</string>
+    <string name="problem_url">播放地址不正确</string>
+    <string name="problem_https">播放地址必须以 https:// 开头</string>
+    <string name="problem_url_account">播放地址里不能包含用户名或密码</string>
+    <string name="problem_url_query">播放地址里不能包含 ? 或 #</string>
+    <string name="problem_username">用户名不正确</string>
+    <string name="problem_password">请输入密码</string>
+
+    <string name="audio_default">跟随节目默认</string>
+    <string name="audio_track">音轨 %1$d</string>
+    <string name="audio_none">开始播放后才能选择音轨</string>
+    <string name="audio_selected">✓ %1$s</string>
+</resources>

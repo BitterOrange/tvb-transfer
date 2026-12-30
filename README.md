@@ -6,6 +6,8 @@ Go 实现的 HTTPS/HLS 转发服务。官方接口、音视频清单、分片及
 
 ## 独立发布包
 
+正式版本在 [Releases](https://github.com/BitterOrange/tvb-transfer/releases) 页面下载，包含下列服务端压缩包、电视桌面 app `live-launcher.apk` 和 `SHA256SUMS.txt`。从源码构建时，服务端文件输出到 `dist/`：
+
 | 文件 | 平台 |
 | --- | --- |
 | `dist/tvb-transfer-windows-amd64.zip` | Windows x64 |
@@ -251,30 +253,187 @@ curl.exe --noproxy "*" -u viewer https://tvb.example.com:8443/healthz
 
 TVB 密钥地址 `https://ads.cdn.tvb.com/newskeys/live.key` 的部分后端只接受旧 RSA TLS 套件。程序仅对该 HTTPS 地址兼容 `TLS_RSA_WITH_AES_128_CBC_SHA`，最低 TLS 1.2，保持证书验证；其他地址使用常规 TLS 设置。旧套件不具备前向保密性，不修改系统 TLS 配置。
 
-## Google TV 桌面客户端（规划中）
+## Google TV 桌面客户端（直播桌面）
 
-计划为 Google TV Streamer 开发一个充当设备桌面（launcher）的播放客户端，开机、唤醒或按 Home 键都直接播放 `https://<域名>:<端口>/hls/live.m3u8`，凭据保存在设备上、不写入 URL。**该客户端尚未开始实现**，需求、验收标准和注意事项见 [AGENTS.md](AGENTS.md#6-后续任务google-tv-桌面launcher客户端)。
+`android/` 是给 Google TV Streamer 用的桌面（launcher）app"直播桌面 Live Launcher"：开机、唤醒或按 Home 键都直接播放 `https://<域名>:<端口>/hls/live.m3u8`，适合给不熟悉电视系统的老人使用。构建和签名见 [android/README.md](android/README.md)，需求与验收标准见 [AGENTS.md](AGENTS.md#6-google-tv-桌面launcher客户端)。
 
-Google TV 不会弹出"选择默认桌面"的对话框，安装客户端后需由人通过 ADB 停用原生桌面，系统才会改用本 app（app 代码不会、也无权自动执行）：
+> **状态：代码已实现，尚未在真实的 Google TV Streamer 上验收。** 交给使用者之前，请先完成本节末尾的真机检查。
+>
+> 已在 Android 14 的 Google TV 模拟器上用本仓库的服务端和合成测试流验证：写入配置、播放、停用 `launcherx` 后接管 Home、崩溃后自动重启、返回键不退出、隐藏维护页、切换音轨、服务端重启后恢复、休眠唤醒。模拟器没有 `setupwraith`，也没有测试拔电冷启动、硬件解码、音画同步和长时间播放。
+
+### 部署前必读
+
+Google TV 不会弹出"选择默认桌面"的对话框，必须由人通过 ADB 停用原生桌面，app 代码不会、也无权自动执行。根据[社区在 Google TV Streamer 上的记录](https://github.com/Gathin23/cleanyourtv/blob/main/examples/google-tv-streamer-4k-kirkwood/debloat.txt)（Android 14，固件 UTTK.260317.003；本项目尚未实测）：
+
+- **不要只停用 `launcherx`。** Home 会被开机向导 `setupwraith` 抢走，可能导致系统反复崩溃。需要停用下面三个包。
+- 停用后，重启过的设备不能投屏，也不能用 Google Home 控制；Nest 音箱不能再作电视音箱；能否继续收到系统更新未知。
+- 停用 `setupwraith` 可能删除首次开机时保存的 Wi-Fi，无线 ADB 会同时断开。
+- 请始终保持 ADB 调试开启，但它不是万无一失的退路：无线调试在重启后通常会关闭，而且只在 Wi-Fi 下可用。
+
+### 1. 连接 ADB，并确认重启后还能连上
+
+在电视的"设置 → 系统 → 关于"连按"Android TV 操作系统版本号"开启开发者选项，再打开"无线调试"，选择"使用配对码配对设备"。配对端口和连接端口不同，重启后也会变化。
+
+```bash
+adb pair 192.168.1.20:配对端口
+```
+
+```bash
+adb connect 192.168.1.20:连接端口
+```
+
+关闭 ADB 授权的 7 天过期：
+
+```bash
+adb shell settings put global adb_allowed_connection_time 0
+```
+
+**什么都还没停用时，先拔电重启一次，确认能重新连上 ADB。做不到就不要继续。**
+
+检查当前 Wi-Fi 是谁保存的。结果若含 `setupwraith`，先在电视上"忘记"该网络，再从"设置 → 网络"重新加入：
+
+```bash
+adb shell "dumpsys wifi | grep -o 'cname=[^ ]*' | sort -u"
+```
+
+### 2. 安装并配置
+
+安装时看着电视屏幕，Play 保护机制可能弹窗等待确认。以后升级也用同一条命令，必须使用同一签名。`live-launcher.apk` 从 Releases 页面下载；自己构建的文件名是 `app-release.apk`：
+
+```bash
+adb install -r live-launcher.apk
+```
+
+打开 app，画面会显示"还没有设置好"。写入配置期间保持它在前台，否则系统可能在保存完成前结束后台进程：
+
+```bash
+adb shell am start -n io.github.bitterorange.livelauncher/.MainActivity
+```
+
+新建 `tv.json`（UTF-8），内容如下，换成自己的地址和用 `tvb-transfer users add` 建立的账号。建议给电视单独建一个账号：
+
+```json
+{"url": "https://tvb.example.com:8443/hls/live.m3u8", "username": "viewer", "password": "换成播放密码"}
+```
+
+通过标准输入写入，密码不会出现在命令行或日志中。Linux / macOS：
+
+```bash
+adb shell 'content write --uri content://io.github.bitterorange.livelauncher.provision/config' < tv.json
+```
+
+Windows（PowerShell 不支持 `<`，借用 cmd）：
+
+```powershell
+cmd /c "adb shell content write --uri content://io.github.bitterorange.livelauncher.provision/config < tv.json"
+```
+
+写入成功后电视会立即开始播放。命令本身不报告结果，用下面的命令确认，`last_write=ok, stored=ready` 为成功；`rejected:` 后面是被拒绝的原因，`stored=missing` 表示没有保存，重新写入一次即可：
+
+```bash
+adb shell content query --uri content://io.github.bitterorange.livelauncher.provision/status
+```
+
+**确认后立即删除 `tv.json`。** 也可以在电视的维护页"服务器与账号"中用遥控器输入。密码用 Android Keystore 加密保存在设备上，不能读回。
+
+确认音画正常后结束试播：
+
+```bash
+adb shell am force-stop io.github.bitterorange.livelauncher
+```
+
+### 3. 关闭"无操作自动休眠"
+
+系统可能在几小时没有按键后强制休眠，即使正在播放，app 无法阻止。在"设置 → 系统 → 电源和能耗"中把"观看时"设为"永不"，或执行：
+
+```bash
+adb shell settings put secure attentive_timeout -1
+```
+
+打开一次电视设置并重启后再查一遍，确认没有被改回：
+
+```bash
+adb shell settings get secure attentive_timeout
+```
+
+代价是忘记关电视时它会一直开着。电视机自身的自动关机也要一并检查。
+
+### 4. 停用原生桌面
+
+**逐条执行，每条确认成功后再执行下一条，不要整段粘贴。**
+
+```bash
+adb shell pm disable-user --user 0 com.google.android.audioproxy
+```
+
+```bash
+adb shell pm disable-user --user 0 com.google.android.tungsten.setupwraith
+```
+
+此时确认网络和 ADB 仍然正常，并且下面的输出同时包含以上两个包，再继续：
+
+```bash
+adb shell pm list packages -d
+```
 
 ```bash
 adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx
 ```
 
-恢复原生桌面：
+按遥控器的 Home 键，确认前台是 `io.github.bitterorange.livelauncher`：
+
+```bash
+adb shell "dumpsys activity activities | grep mFocusedApp"
+```
+
+> **危险状态：`setupwraith` 启用而 `launcherx` 停用。** 此时不要重启。如果前台出现 `setupwraith` 的 `RecoveryActivity`，或设备反复重启，立即执行 `adb shell pm enable com.google.android.apps.tv.launcherx`。
+
+### 恢复原生桌面
+
+顺序与停用相反：
 
 ```bash
 adb shell pm enable com.google.android.apps.tv.launcherx
 ```
 
-请始终保持设备的 ADB 调试开启，这是 app 出问题时唯一的退路。
+```bash
+adb shell pm enable com.google.android.tungsten.setupwraith
+```
 
-以下内容来自对 Android TV 的一般了解，**尚未在 Google TV Streamer 上实测**，部署时需在真机确认：
+```bash
+adb shell pm enable com.google.android.audioproxy
+```
 
-1. 原生桌面的包名是否为 `com.google.android.apps.tv.launcherx`，可用 `adb shell pm list packages | grep launcher` 确认。
-2. 停用原生桌面后，按 Home 键是否确实进入本 app，还是需要另外停用其他包。
-3. 从休眠唤醒后，前台是否是本 app。
-4. 系统更新后原生桌面是否会被重新启用；如果会，更新后需重新执行上面的停用命令。
+- **卸载本 app 或更换签名之前，必须先恢复原生桌面**，否则设备没有桌面可用。
+- **系统更新之后**用 `adb shell pm list packages -d` 检查三个包。如有被重新启用的，按第 4 步的顺序重新执行；重做后若 Home 是空白，执行 `adb shell cmd package clear-package-preferred-activities io.github.bitterorange.livelauncher` 再按 Home。
+
+### 使用与维护
+
+- 正常使用不需要任何操作。断网、服务器重启等情况会显示大字提示并自动恢复。
+- **隐藏维护页**：在播放画面依次按 **上 上 下 下 左 右 左 右**（8 秒内），再**按住确认键 3 秒**。可打开系统设置、修改服务器与账号、切换音轨、查看诊断信息。断网、没有配置或播放器出错时同样可用；60 秒无操作自动返回（服务器与账号页为 10 分钟）。
+- ADB 断开时，从维护页进入"系统设置 → 系统 → 开发者选项 → 无线调试"重新打开。
+- 提示"账号需要检查"时，先确认服务端账号没有被停用或改密。为避免触发服务端限流，app 至少隔 60 秒才重试；保存新密码后会立即重试。
+- 连续 3 次刚启动就异常退出时，app 会进入安全模式：只显示大字，60 秒后自动再试。
+
+### 真机检查
+
+| # | 检查 | 通过条件 |
+| --- | --- | --- |
+| 1 | 拔电 30 秒再插，做两次 | 无需操作即开始播放 |
+| 2 | 遥控器休眠超过 1 分钟再唤醒；再过一夜试一次 | 仍在本 app，回到直播 |
+| 3 | 在播放、错误提示、维护页、系统设置中按 Home，再试按住 1–2 秒 | 都回到播放；`dumpsys activity activities` 中只有一个 `MainActivity` |
+| 4 | 首页连按 20 次返回键 | 不退出、不中断 |
+| 5 | 正常、断网、未配置时各打开一次维护页，进入系统设置再按 Home | 都能打开并返回 |
+| 6 | `adb shell am crash io.github.bitterorange.livelauncher` | 自动重新启动并播放 |
+| 7 | 按上文恢复原生桌面，再重新停用 | 命令全部有效 |
+| 8 | `adb shell pm list packages \| grep -E 'launcherx\|setupwraith\|audioproxy'` | 三个包名与上文一致 |
+| 9 | 停用后按遥控器 Home，查看 `mFocusedApp` | 是本 app |
+| 10 | 唤醒后查看 `mFocusedApp` | 是本 app |
+| 11 | 系统更新后执行 `adb shell pm list packages -d` | 记录是否被重新启用 |
+| 12 | 连续播放 4 小时以上；断网 20 分钟再恢复；重启服务端 | 全程无需按键即可恢复 |
+| 13 | 打开"设置 → 显示和声音" | 不崩溃，设置没有被重置 |
+| 14 | 按 Netflix、YouTube、星标、语音键，再按 Home | 能回到播放 |
+| 15 | 在维护页切换两条音轨 | 声音正确、口型同步，重启后仍保持选择 |
 
 ## 从源码构建
 
@@ -289,6 +448,27 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer.exe .
 ```
 
 Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示先停止）。跨平台发布命令为 `go run ./tools/release`，固定 `CGO_ENABLED=0`，输出到 `dist`；打包时把 `config.example.json` 作为 `config.json` 放入压缩包，从不读取本地 `config.json`。工具检查 PE／ELF 架构、Linux 无动态解释器依赖以及压缩包执行权限。在 Windows 上完成交叉编译不等于已在真实 Linux 环境执行验证。
+
+## 持续集成与发版
+
+任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。
+
+- **[CI](.github/workflows/ci.yml)**：每个 PR 和合并到 `main` 后运行。服务端做格式与静态检查，在 Linux x64、Linux ARM64、Windows x64 上测试，并打包三个平台；TV app 做单元测试、Lint 和构建。服务端压缩包可在运行页面下载，保留 14 天。
+- **[发版](.github/workflows/release.yml)**：推送 `v1.2.3` 形式的标签后，重新运行全部检查；你在运行页面批准后，签名 TV app，并把服务端和 TV app 发布到同一个 Release。标签必须指向 `main` 上的提交，且大于已有版本。
+
+首次发版前先配置签名密钥，见 [android/README.md](android/README.md#由-github-自动签名发布)；缺少密钥时发版会失败，不会发布未签名的 app。
+
+```bash
+git switch main
+git pull
+```
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+**分支保护**：规则保存在 [`.github/rulesets/main.json`](.github/rulesets/main.json)。等 CI 文件合并到 `main` 后，在 **Settings → Rules → Rulesets → New ruleset → Import a ruleset** 导入后生效。启用后 `main` 只能通过 PR 修改，必须通过全部 CI 检查并解决所有评论，禁止强推和删除。不要求他人审批，对管理员同样生效。
 
 ## 许可
 
