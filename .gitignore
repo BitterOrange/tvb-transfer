@@ -1,0 +1,38 @@
+# Build output and local toolchains
+.tools/
+.research/
+.cache/
+*.exe
+/tvb-transfer
+*.log
+logs/
+dist/
+lego
+lego.exe
+
+# Local secrets and runtime data (never commit)
+.certs/
+.certs-staging/
+.users.json
+.users.json.lock
+.secrets/
+.acme/
+.acme-staging/
+*.pem
+*.key
+
+# Legacy locations kept ignored as a safety net
+certs/
+certs-staging/
+users.json
+users.json.lock
+
+# Local deployment config (copy from config.example.json)
+config.json
+
+# Future Android (Google TV launcher) client build output and signing material
+android/**/build/
+android/.gradle/
+android/local.properties
+*.jks
+*.keystore

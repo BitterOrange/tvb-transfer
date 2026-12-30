@@ -1,0 +1,265 @@
+# AGENTS.md — 给编码代理的项目说明
+
+本文件面向在本仓库工作的编码代理（以及新加入的开发者）。用户文档见 [README.md](README.md) 与 [CERTIFICATES.md](CERTIFICATES.md)；文档统一使用中文，新增或修改文档时保持中文。
+
+## 1. 项目概述与目标
+
+- **用途**：转发 TVB 无线新闻台（`https://news.tvb.com/tc/live/C`）的 HLS 直播，供家中电视/播放器（VLC 3.0.24、mpv，以及规划中的 Google TV 桌面客户端）稳定观看。
+- **只转发，不转码**：程序不编码、不解码、不修改分片字节和 PTS/DTS；只改写播放列表中的 URL、选择画质并对齐音视频起播点。
+- **上游统一走代理**：官方接口、主/子清单、分片、密钥全部经过 `proxy`（默认 `http://127.0.0.1:7897`）。
+- **安全默认开启**：默认 **HTTPS + 独立账号 Basic 认证（Argon2id）**。缺少证书或可用账号时拒绝启动，绝不回退为公开 HTTP；`auth.enabled` 要求 `tls.enabled`。
+- **单一静态二进制**：Go 1.26，`CGO_ENABLED=0`，Windows x64 / Linux amd64 / Linux arm64。自带服务管理（Windows SCM / systemd），不再需要 Caddy 或第三方服务封装；TLS 由程序自身终止并热加载证书。
+- **生产现状**：已在 Windows Server 2025 上长期运行（过去由 Caddy 终止 HTTPS、第三方封装工具做服务），现迁移为程序自带 TLS 和原生服务。
+
+## 2. 架构与数据流
+
+```text
+播放器 ──HTTPS──▶ tls（GetCertificate 热重载）
+              ──▶ hlsEntryRedirect（/live.m3u8 → /hls/live.m3u8）
+              ──▶ auth（Basic + Argon2id，缓存/限流）
+              ──▶ relay.ServeHTTP（server.go 路由）
+                     │
+   /hls/live.m3u8 ───┼─▶ source 解析官方接口 → 签名主清单 URL（过期/401/403 自动刷新）
+   /hls/playlist/i/j ┤   fetcher 取主清单 → quality 选档 → playlist 改写
+                     │   sync 由视频+默认音轨 PROGRAM-DATE-TIME 选共同起播锚点
+                     │   （写入子清单 URL 的 start 查询参数，子清单输出 EXT-X-START PRECISE=YES）
+   /hls/asset?u&sig ─┴─▶ HMAC 校验 → fetcher（缓存/合并/重试）→ 分片/密钥/init
+                          prefetch：每份媒体清单末尾若干分片后台预取
+上游 ◀── transport（仅 TVB 密钥地址启用旧 RSA 套件）◀── HTTP 代理
+```
+
+要点：
+
+- **source**：按官方播放器所用的公开接口解析签名 HLS 地址；共享 `CookieJar`（主清单响应设置 `hdntl` Cookie）；并发刷新合并为一次请求；`source` 配置非空时直接使用。
+- **fetcher**：完整对象 LRU 缓存（`cache_mb`）、同 URL 并发下载合并（singleflight）、对临时网络错误与 408/429/5xx/不完整响应重试、`connections` 并发上限。共享下载属于服务上下文，一个播放器断开不会取消其他人等待的分片。截断对象从不发给播放器。
+- **playlist**：保持上游时间线，只把 HTTP(S) 资源改写为本地路由；非 HTTP 方案（`skd:`、`data:`）原样保留；子清单用"主清单中的索引路径"表示（`/hls/playlist/0/1.m3u8`），CDN 令牌过期时播放器 URL 不变。
+- **quality**：按广告的分辨率选择 `720p` / `1080p` / `auto`（`auto` 受 `max_bandwidth` 限制），保留音轨/字幕组映射；缺档时选较低档，否则选最低档。
+- **sync**：视频 TS 不含音频，音轨独立；CDN 音视频窗口可能相差一个分片，因此用 `PROGRAM-DATE-TIME` 选共同起播时刻。缺少可靠锚点、嵌套或锚点离开窗口时保留原时间线。
+- **server**：路由 `/`、`/healthz`、`/stats`、`/hls/live.m3u8`、`/hls/playlist/...`、`/hls/asset`；全部资源在 `/hls/` 下，便于 VLC 复用凭据；asset URL 由进程随机密钥 HMAC-SHA256 签名，防止被当作开放代理。只允许 GET/HEAD。
+- **auth**：账号文件每秒最多重读一次（检测原子替换）；成功凭据缓存 60 秒；每 IP 每分钟 5 次失败、全局每分钟 30 次校验、同时最多 2 次 Argon2id 计算，超限返回 429。不信任 `X-Forwarded-Proto`。
+- **tls**：最低 TLS 1.2；SNI 必须等于 `tls.server_name`；约每 5 秒在新握手时尝试重载 PEM，失败时保留上一对有效证书，过期证书绝不继续提供。
+- **service**：`tvb-transfer service install|uninstall|start|stop|restart|status|print-unit`。Windows：LocalSystem、自动（延迟启动）、恢复策略 5s/10s/30s、日志 `logs\<name>.log`（10 MiB 轮转 3 份）+ 事件日志；启动在证书加载和端口绑定后才报告 Running。Linux：生成加固的 systemd unit（`ProtectSystem=strict`，只有配置目录可写，`Restart=on-failure`），日志走 journald；默认用 `$SUDO_USER`，root 必须显式 `-user root`。
+- **证书续期**：`issue-renew-cert.ps1` / `issue-renew-cert.sh` 调用 lego v5 + AliDNS DNS-01，`setup|issue|renew|schedule|unschedule`。签发后用 `tvb-transfer tls-check` 验证有效期/域名/私钥配对，再原子替换 `.certs/fullchain.pem`、`.certs/privkey.pem`；服务热加载，无需重启。`schedule` 在 Windows 注册计划任务 `tvb-transfer-renew`（S4U，每天 03:17/15:17 + 随机延迟），在 Linux 由 `deploy/systemd/` 模板生成 `tvb-transfer-renew.{service,timer}`（无 systemd 时打印 crontab 行）。
+
+### 文件职责表
+
+| 文件 | 职责 |
+| --- | --- |
+| `main.go` | 入口；子命令分发（`users`、`tls-check`、`service`）；组装 HTTP 客户端、relay、TLS、认证并运行 HTTPS 服务；信号/SCM 优雅退出 |
+| `config.go` | 配置结构、默认值、`config.json` 查找（程序旁 → 当前目录）、严格 JSON 解析（拒绝未知字段与 null）、CLI 覆盖、校验、相对路径解析 |
+| `source.go` | 解析官方接口得到签名 HLS 主清单地址；过期与强制刷新；URL 校验 |
+| `fetcher.go` | 上游下载：缓存、请求合并、重试、并发限制、统计、错误脱敏 |
+| `transport.go` | 仅对 TVB 密钥 HTTPS 地址启用 `TLS_RSA_WITH_AES_128_CBC_SHA` 的专用传输 |
+| `playlist.go` | HLS 播放列表改写（URI 与属性中的 URI）、码率上限、预取列表 |
+| `quality.go` | 按分辨率选择视频变体 |
+| `sync.go` | 音视频共同起播锚点、`EXT-X-START PRECISE=YES`、`start` 查询参数 |
+| `server.go` | relay 路由、清单遍历、签名 asset、401/403 时刷新上游授权、预取工作者、旧入口跳转 |
+| `auth.go` | Basic 认证中间件：账号热重载、凭据缓存、限流、429/401 响应 |
+| `accounts.go` | 账号数据库读写：严格 JSON、重复键检测、加锁事务、同目录临时文件原子替换 |
+| `password.go` | Argon2id 哈希/校验、参数解析上限、密码强度 |
+| `users_cli.go` | `users add|passwd|disable|enable|list`；密码只从交互终端读取 |
+| `tls_server.go` | 证书加载与校验、SNI 检查、热重载 |
+| `probe.go` | `-probe` 上游诊断：画质、分片耗时、密钥/init 可达性 |
+| `service.go` | `service` 子命令参数解析与平台控制器接口 |
+| `service_windows.go` | Windows SCM：服务运行（`svc.Run`）、安装/卸载/启停/状态、恢复策略、事件日志 |
+| `service_systemd.go` | systemd unit 模板渲染（路径安全检查、加固项）与 `systemctl` 操作 |
+| `service_linux.go` | Linux 平台绑定到 systemd 控制器 |
+| `service_other.go` | 其他平台：服务子命令返回不支持 |
+| `service_log.go` | Windows 服务日志的按大小轮转写入器 |
+| `*_test.go` | 单元/集成测试（`hls_auth_integration_test.go` 用临时 CA 覆盖 HTTPS+认证的完整 HLS 流程；`service_windows_test.go` 仅 Windows 编译） |
+| `tools/release/main.go` | 跨平台打包：交叉编译、PE/ELF 架构检查、zip/tar.gz、`SHA256SUMS.txt` |
+| `build-release.ps1` | Windows 下调用 `go run ./tools/release` 的包装脚本（本地 `.tools/` 缓存） |
+| `run.ps1` | Windows 本地构建并运行；服务占用程序时提示先停止 |
+| `clean-generated.ps1` | 删除 `.research/`、`.tools/` 等生成目录 |
+| `enable-public-access.ps1` | Windows 防火墙：按 `listen_port` 只放行本程序的入站 TCP |
+| `issue-renew-cert.ps1` / `issue-renew-cert.sh` | lego v5 + AliDNS 证书签发/续期/计划任务 |
+| `deploy/systemd/tvb-transfer-renew.{service,timer}` | Linux 续期 timer 模板（由 `.sh --mode schedule` 渲染） |
+| `config.example.json` | 公开配置模板（发布包中作为 `config.json`） |
+| `README.md` / `CERTIFICATES.md` / `THIRD_PARTY_NOTICES.txt` / `LICENSE` | 用户文档、证书文档、第三方许可、本项目 MIT 许可 |
+
+## 3. 配置
+
+配置查找顺序：`-config` 显式路径 → 可执行文件旁 `config.json` → 当前目录 `config.json` → 内置默认值（仍强制 HTTPS+认证）。JSON 中的未知字段、`null`、多个对象都会报错；CLI 选项覆盖文件中的同名项。证书和账号文件的相对路径**相对配置文件所在目录**（无配置文件时相对程序目录）。
+
+| JSON 字段 | CLI | 默认值（`config.go`） | 约束 / 说明 |
+| --- | --- | --- | --- |
+| `listen_host` | `-listen host:port` | `0.0.0.0` | 本机接口地址；不能带端口或 scheme |
+| `listen_port` | 同上 | `18080` | 1–65535 |
+| `proxy` | `-proxy` | `http://127.0.0.1:7897` | HTTP(S) 代理 URL，无路径/查询 |
+| `page` | `-page` | `https://news.tvb.com/tc/live/C` | 绝对 HTTP(S) URL |
+| `source` | `-source` | 空 | 非空时直接作为上游 HLS 地址 |
+| `quality` | `-quality` | `720p`（模板为 `1080p`） | `auto` / `720p` / `1080p` |
+| `max_bandwidth` | `-max-bandwidth` | `0` | 0–1e9 bit/s，仅 `auto` 生效 |
+| `live_delay` | `-live-delay` | `30s` | 0s–5m；`0s` 保留上游起播设置 |
+| `cache_mb` | `-cache-mb` | `64` | 1–2048 MiB |
+| `timeout` | `-timeout` | `30s` | 1s–5m，含重试 |
+| `retries` | `-retries` | `2` | 0–5 |
+| `connections` | `-connections` | `6` | 1–64；为 1 时 `prefetch` 必须为 0 |
+| `prefetch` | `-prefetch` | `4` | 0–16 |
+| `tls.enabled` | — | `true` | |
+| `tls.server_name` | — | `tvb.example.com` | 证书须覆盖；不带端口/scheme；证书脚本也读取它，仍为占位符时拒绝运行 |
+| `tls.cert_file` | — | `.certs/fullchain.pem` | |
+| `tls.key_file` | — | `.certs/privkey.pem` | |
+| `auth.enabled` | — | `true` | 要求 `tls.enabled` |
+| `auth.users_file` | — | `.users.json` | |
+| — | `-config` | 见上 | |
+| — | `-probe` / `-probe-segments` | `false` / `6` | 1–60；`-probe` 不监听，可在无证书/账号时运行 |
+
+### 默认路径（均相对安装目录/配置目录）
+
+| 路径 | 内容 | 入库 |
+| --- | --- | --- |
+| `config.json` | 本地部署配置 | **否**（`.gitignore`）；从 `config.example.json` 复制 |
+| `config.example.json` | 公开模板 | 是 |
+| `.certs/fullchain.pem`、`.certs/privkey.pem` | 生产证书与私钥 | **否** |
+| `.certs-staging/` | 测试 CA 证书 | **否** |
+| `.users.json`（及 `.users.json.lock`） | 账号 Argon2id 哈希 | **否** |
+| `.secrets/` | 阿里云 AccessKey（明文，靠目录权限保护） | **否** |
+| `.acme/`、`.acme-staging/` | lego ACME 账号与证书状态 | **否** |
+| `logs/` | Windows 服务日志 | **否** |
+| `dist/`、`*.exe`、`/tvb-transfer`、`lego`、`lego.exe`、`.tools/` | 构建产物与工具 | **否** |
+| `android/**/build/`、`android/.gradle/`、`android/local.properties`、`*.jks`、`*.keystore` | 未来 Android 客户端构建产物与签名密钥 | **否** |
+
+旧版本使用 `certs/`、`users.json`，`.gitignore` 中仍保留这些旧路径作为安全网；迁移说明见 README"从旧版本迁移"。
+
+## 4. 构建、测试、发布、服务安装
+
+```bash
+export PATH=$HOME/sdk/go/bin:$PATH        # 本开发环境的 Go 工具链位置
+gofmt -l .                                 # 必须为空
+go vet ./...
+GOOS=windows go vet ./...
+GOOS=linux GOARCH=arm64 go vet ./...
+go test -count=1 ./...
+GOOS=windows go test -c -o /dev/null .     # Windows 测试编译检查（含 service_windows_test.go）
+go build -trimpath -ldflags="-s -w" -o tvb-transfer .
+```
+
+- 提交前以上命令必须全部通过。Windows 专属代码（`service_windows.go`）在 Linux 上只能做编译检查，不能代替真机验证；同理，在 Windows 上交叉编译 Linux 包不等于在 Linux 上实际运行过。
+- 发布：`go run ./tools/release`（Windows 用 `.\build-release.ps1`），输出到 `dist/`：`tvb-transfer-windows-amd64.zip`、`tvb-transfer-linux-amd64.tar.gz`、`tvb-transfer-linux-arm64.tar.gz`、`SHA256SUMS.txt`。发布包按**明确文件列表**打包（见 `tools/release/main.go` 的 `releaseFiles`），`config.example.json` 作为 `config.json` 放入，从不读取本地 `config.json`、证书、账号或凭据。新增需要随包分发的文件时，同步修改该列表及 `tools/release/main_test.go`。
+- 服务安装（详见 README"安装为系统服务"）：
+
+  ```powershell
+  # Windows，管理员 PowerShell，在安装目录
+  .\tvb-transfer.exe service install
+  .\enable-public-access.ps1
+  .\issue-renew-cert.ps1 -Mode schedule -LegoPath .\lego.exe
+  ```
+
+  ```bash
+  # Linux
+  sudo ./tvb-transfer service print-unit -user tvb   # 预览，不改系统
+  sudo ./tvb-transfer service install -user tvb
+  sudo bash ./issue-renew-cert.sh --mode schedule --lego /opt/tvb-transfer/lego --service-user tvb
+  ```
+
+- **开发环境中禁止**对真实系统运行安装器（`systemctl`、`sc.exe`、`schtasks`、`service install`）、运行 lego 或访问网络；服务和脚本逻辑通过注入的假实现做测试（参见 `service_test.go` 的 `fakeController`、`testSystemd`）。
+
+## 5. 安全与协作约定
+
+- **绝不读取、打印、grep、复制或上传** `.certs/`、`.certs-staging/`、`.users.json`、`.secrets/`、`.acme/`、`.acme-staging/`、`config.json` 的内容；需要时只检查是否存在。测试中使用 `t.TempDir()` 生成的临时证书/账号。
+- 不要提交任何密钥、证书、私钥、账号文件、本地配置或日志；新增本地数据路径时同时加入 `.gitignore`，并以 `.` 开头命名。
+- 本仓库公开：文档、示例、测试和默认值中只使用占位值，例如域名 `tvb.example.com`、公网端口 `8443`、内网地址 `192.168.1.10`、阿里云 `YOUR_ALIBABA_CLOUD_ACCOUNT_ID`、`example.com`。不要写入真实域名、IP、账号名或主账号 ID。
+- 保持安全默认：HTTPS+认证默认开启；不要加入明文回退、URL 中携带密码、命令行/环境变量传入播放密码、信任 `X-Forwarded-Proto` 等后门式便利。密码只通过交互终端输入。
+- 修改默认路径或文件名时，同步更新：`config.go` 默认值、`config.example.json`、相关测试、`issue-renew-cert.ps1` / `.sh`、`deploy/systemd/` 模板、`tools/release`、`.gitignore`、README / CERTIFICATES / 本文件。
+- 代码风格：gofmt；小而专注的文件；新逻辑配测试；系统交互（命令执行、时钟、环境变量、文件重命名等）做成可注入字段以便测试。注释用英文，用户文档用中文。
+- 修改服务/续期行为时注意 Windows 与 Linux 双平台对称（参数命名：PowerShell `-CamelCase`，Bash `--kebab-case`）。
+
+## 6. 后续任务：Google TV 桌面（launcher）客户端
+
+> **状态：尚未开始实现。** 建议放在仓库 `android/` 子目录。播放地址使用本服务的 `https://<域名>:<端口>/hls/live.m3u8`，并支持 HTTP Basic 认证；**凭据存储在设备上（例如加密的应用私有存储），不得写入 URL**。播放器需在主清单、子清单、密钥和分片的后续请求中复用同一凭据（本服务所有资源都在 `/hls/` 下且都需要认证）。
+
+以下为用户提供的任务说明，完整收录：
+
+### 给 tvb-transfer agent 的任务说明：把 app 做成 Google TV 桌面（launcher）
+
+#### 背景
+
+- 目标设备：Google TV Streamer（Google TV / Android TV 系统）。
+- 使用者：老人家。要求打开电视就能直接看，不需要认识 Google TV 主屏幕，也不会"迷路"。
+- 决定：采用"方案 A"，让本 app 充当设备的桌面。开机、从休眠唤醒、按 Home 键，都回到本 app。
+- 不采用的方案：保留原生桌面，靠 `BOOT_COMPLETED` 加前台服务把 app 拉到前台。原因是会先闪一下主屏幕，而且按 Home 键仍会跳出去。
+
+#### 要做的改动
+
+**1. Manifest：主 Activity 声明为 HOME**
+
+```xml
+<activity
+    android:name=".MainActivity"
+    android:launchMode="singleTask"
+    android:exported="true">
+    <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        <category android:name="android.intent.category.HOME" />
+        <category android:name="android.intent.category.DEFAULT" />
+    </intent-filter>
+</activity>
+```
+
+Activity 名称按项目实际情况替换。如果项目不是原生 Android（例如 Flutter、React Native、WebView 壳），改的是它生成或托管的 `AndroidManifest.xml`，原理相同。
+
+**2. 作为桌面时的行为**
+
+- 首页按返回键不能退出 app（桌面没有"上一层"可退）。
+- 启动或回到前台后，直接恢复上次的频道或内容并开始播放，不要停在菜单上。
+- 收到新的 HOME intent 时（`onNewIntent`），回到首页或继续播放，不要重建 Activity、不要打断正在播放的内容。
+- 遥控器只依赖方向键和确认键。其他按键按下后不能导致崩溃或进入无法返回的状态。
+
+**3. 隐藏的维护入口**
+
+桌面被替换后，使用者无法从主屏幕进入系统设置。请加一个不易误触的入口（例如在首页长按某个键若干秒，或按一组固定的方向键顺序），用来打开系统设置：
+
+```kotlin
+startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+```
+
+用途是维护 Wi-Fi、查看系统更新等。
+
+**4. 稳定性**
+
+本 app 崩溃就等于设备没有桌面，所以：
+
+- 加全局未捕获异常处理，崩溃后自动重启主 Activity。
+- 播放失败、断网时显示大字提示并自动重试，不要弹出需要操作的对话框。
+
+#### 设备端的设置（由人手动执行，不属于代码改动）
+
+Google TV 不会弹出"选择默认桌面"的对话框，需要用 ADB 停用原生桌面，系统才会改用本 app：
+
+```bash
+adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx
+```
+
+恢复原生桌面：
+
+```bash
+adb shell pm enable com.google.android.apps.tv.launcherx
+```
+
+请把这两条命令写进项目的 README 或部署文档。（已写入 README"Google TV 桌面客户端（规划中）"一节。）
+
+#### 尚未验证、需要在真机上确认的事项
+
+以下内容来自对 Android TV 的一般了解，没有在 Google TV Streamer 上实测：
+
+1. 原生桌面的包名是否为 `com.google.android.apps.tv.launcherx`。可用 `adb shell pm list packages | grep launcher` 确认。
+2. 停用原生桌面后，按 Home 键是否确实进入本 app，还是需要另外停用其他包。
+3. 从休眠唤醒后，前台是否是本 app。
+4. 系统更新后原生桌面是否会被重新启用。如果会，需要在部署文档里注明要重新执行命令。
+
+#### 验收标准
+
+- [ ] 冷启动（拔电再插电）后，无需任何操作即进入本 app 并开始播放。
+- [ ] 遥控器电源键休眠再唤醒后，仍在本 app。
+- [ ] 任何界面按 Home 键，回到本 app 首页或继续播放。
+- [ ] 首页连续按返回键，不会退出。
+- [ ] 隐藏入口可以打开系统设置，从设置按 Home 键能回到本 app。
+- [ ] 人为制造一次崩溃后，app 自动重新启动。
+- [ ] 部署文档里有停用和恢复原生桌面的 ADB 命令。
+
+#### 注意
+
+- 保持设备的 ADB 调试开启，这是 app 出问题时唯一的退路。
+- 不要在代码里尝试自动停用原生桌面，普通 app 没有这个权限，由人通过 ADB 执行。

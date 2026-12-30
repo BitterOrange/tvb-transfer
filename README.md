@@ -1,0 +1,295 @@
+# TVB 新闻直播转发
+
+Go 实现的 HTTPS/HLS 转发服务。官方接口、音视频清单、分片及密钥统一经过配置的 HTTP 代理。默认绑定 `0.0.0.0:18080`、代理 `http://127.0.0.1:7897`，支持 720p/1080p。内置默认画质为 720p；配置模板 `config.example.json` 使用 1080p。程序不编码、不解码、不转码。
+
+默认启用 **HTTPS + 独立账号密码认证**。第一次运行前必须在本机签发证书并创建账号；缺少证书或可用账号时拒绝启动，不会退回公开 HTTP。
+
+## 独立发布包
+
+| 文件 | 平台 |
+| --- | --- |
+| `dist/tvb-transfer-windows-amd64.zip` | Windows x64 |
+| `dist/tvb-transfer-linux-amd64.tar.gz` | Linux x86-64 |
+| `dist/tvb-transfer-linux-arm64.tar.gz` | Linux ARM64 |
+| `dist/SHA256SUMS.txt` | 程序和压缩包校验值 |
+
+解压后程序与 `config.json` 位于同一目录。发布包中的 `config.json` 由仓库的 `config.example.json` 生成，首次使用需把 `tls.server_name` 改成自己的域名；**升级时不要用它覆盖已有的 `config.json`**。Linux 包另含 `deploy/systemd/` 下的续期 timer 模板。转发服务无需安装 Go、FFmpeg 或额外 DLL；证书签发和定时续期另用 lego v5，播放时不依赖该进程。完成下面的首次配置后，可先在前台运行验证，再[安装为系统服务](#安装为系统服务)：
+
+```powershell
+.\tvb-transfer.exe
+```
+
+Linux 解压对应架构的包后运行 `./tvb-transfer`。压缩包中的程序权限为 `0755`，单独复制时如丢失权限可执行 `chmod +x tvb-transfer`。Linux 需要正常的系统根证书库（精简镜像可能需要安装 `ca-certificates`）。代理必须在运行程序的机器上可访问。
+
+用 **VLC 3.0.24** 打开 `https://tvb.example.com:8443/hls/live.m3u8`，在播放器认证提示中输入账号密码。VLC 3.0.16 的旧分片下载器不能复用 Basic 登录凭据，会出现主清单正常但分片 401，需升级播放器。原 `/live.m3u8` 在 HTTPS 下自动跳转至该入口。应始终使用证书覆盖的域名，不要改成 IP 或旧域名。前台运行时日志只输出到控制台，按 `Ctrl+C` 退出；作为系统服务运行时，Windows 写入程序目录下的 `logs\tvb-transfer.log`，Linux 由 journald 收集。正式部署请安装为系统服务，无需保持终端登录；开发工具的受限账户可能无法接受外部设备连接。
+
+## 首次配置与账号
+
+从源码目录部署时，先复制配置模板（`config.json` 已加入 `.gitignore`，不会被提交；发布包已自带由模板生成的 `config.json`，可跳过复制）：
+
+```powershell
+Copy-Item config.example.json config.json   # Linux: cp config.example.json config.json
+```
+
+然后把 `config.json` 中 `tls.server_name` 改成自己的播放域名。证书脚本默认从这里读取域名，值仍为占位符 `tvb.example.com` 时会拒绝运行。
+
+再按照 [CERTIFICATES.md](CERTIFICATES.md) 下载官方 lego v5、配置阿里云专用 RAM 凭据、签发 Let's Encrypt 证书，并用 `-Mode schedule`（Linux：`--mode schedule`）注册每天两次的续期任务。DNS-01 不需要另外开放公网 80/443，原有 TCP 8443 → 18080 映射保持有效。
+
+在本机交互终端创建播放账号（`viewer` 可换成自己的用户名）：
+
+```powershell
+.\tvb-transfer.exe users add viewer
+.\tvb-transfer.exe
+```
+
+密码需要至少 12 个字符，在终端隐藏输入两次；不会作为命令参数或写入配置。Linux 使用 `./tvb-transfer users add viewer`。账号文件保存 Argon2id 哈希，不保存明文密码。以下管理操作无需停止服务：
+
+```powershell
+.\tvb-transfer.exe users list
+.\tvb-transfer.exe users passwd viewer
+.\tvb-transfer.exe users disable viewer
+.\tvb-transfer.exe users enable viewer
+```
+
+自定义配置路径放在子命令前，例如 `tvb-transfer.exe users -config D:\tvb-transfer\config.json add viewer`。账号文件路径相对配置文件所在目录。账号变更约在下一次请求、距上次检查满 1 秒时生效；已下载到播放器的内容不会被收回。删除、损坏账号文件或停用所有账号会阻止后续请求。
+
+主清单、子清单、分片、密钥、`/healthz` 和 `/stats` 均需要认证；旧入口只公开固定跳转。所有新播放资源统一在 `/hls/` 目录，便于 VLC 复用登录凭据。密码只在 HTTPS 中传输，参考 [HTTP Basic 标准](https://www.rfc-editor.org/rfc/rfc7617.html)。不要将密码写进播放 URL、播放列表或命令行；播放器需支持在后续 HLS 请求中复用凭据。本项目已用真实 libVLC 3.0.24、临时受信 CA 和合成 AES-128 HLS 验证 HTTP/1.1 与 HTTP/2：一次登录后主清单、子清单、密钥和分片均成功，测试媒体实际播放结束。该测试不等同于真实 TVB 双音画直播验证。
+
+Argon2id 参数为 32 MiB、2 次迭代、1 路并行，每个账号独立随机盐。成功凭据闲置 60 秒后退出缓存，持续播放无需每个分片重新计算密码；账号变化会清空缓存。每个来源 IP 每分钟最多允许 5 次失败，全局每分钟最多进行 30 次密码校验、最多 2 次同时校验，超过限制返回 429。适用于少量个人观看账号；大规模公网使用需另行设计认证容量和流量防护。
+
+妥善保护 `.users.json`、`.secrets/`、`.acme/`、`.certs/`。Linux 账号文件为 `0600`；Windows 账号文件继承安装目录 ACL，应限制该目录的读取/写入权限，仅允许服务用户和管理员。发布包按明确文件列表构建，不包含账号数据库、证书、私钥或本地 `config.json`；升级时保留这些本地文件及自己的配置。
+
+## 安装为系统服务
+
+程序自带服务管理子命令，不再需要第三方服务封装工具：
+
+```text
+tvb-transfer service install|uninstall|start|stop|restart|status|print-unit [-config PATH] [-name tvb-transfer] [-user USER] [-no-start]
+```
+
+安装前先完成上面的证书签发、账号创建，并在前台运行确认可以播放。服务固定以 `<程序> -config <配置文件绝对路径>` 启动，`-config` 默认为程序旁的 `config.json`；`-name` 默认 `tvb-transfer`，同一台机器运行多份实例时才需要修改。`install` 默认注册后立即启动，`-no-start` 只注册不启动。
+
+### Windows（Windows Server 2025 等）
+
+在**管理员** PowerShell 中，于长期安装目录执行：
+
+```powershell
+Set-Location D:\tvb-transfer
+.\tvb-transfer.exe service install
+.\enable-public-access.ps1
+.\tvb-transfer.exe service status
+.\issue-renew-cert.ps1 -Mode schedule -LegoPath .\lego.exe
+```
+
+- 服务以 LocalSystem 运行，启动类型为“自动（延迟启动）”；异常退出后由服务恢复策略依次在 5 秒、10 秒、30 秒后自动重启。证书脚本设置的 `.certs/` ACL 已包含 SYSTEM，服务可直接读取。
+- 日志写入程序目录的 `logs\tvb-transfer.log`，单个文件约 10 MiB 后轮转为 `tvb-transfer.1.log` … `tvb-transfer.3.log`。服务无法启动时也可在“事件查看器 → Windows 日志 → 应用程序”中查看来源为 `tvb-transfer` 的事件。
+- `enable-public-access.ps1` 只放行 `config.json` 中 `listen_port` 的入站 TCP，且限定为本程序路径；`-ConfigPath` 可指定其他配置文件。
+- 续期计划任务以当前用户身份运行（见 [CERTIFICATES.md](CERTIFICATES.md#自动续期)），证书更新后服务约 5 秒内自动加载，无需重启。
+- 修改 `config.json` 后执行 `.\tvb-transfer.exe service restart`；增删账号、更新证书无需重启。
+
+升级时只替换程序文件，保留 `config.json`、`.users.json`、`.certs/`、`.secrets/`、`.acme/` 和 `logs/`：
+
+```powershell
+.\tvb-transfer.exe service stop
+Copy-Item D:\新版解压目录\tvb-transfer.exe .\tvb-transfer.exe -Force
+.\tvb-transfer.exe service start
+.\tvb-transfer.exe service status
+```
+
+程序路径不变时无需重新 `install`。脚本和文档可一并更新，但不要复制发布包中的 `config.json`。若更换安装目录，先在旧目录执行 `service uninstall` 和 `.\issue-renew-cert.ps1 -Mode unschedule`，再在新目录重新执行上面的安装步骤（防火墙规则绑定程序路径，也需重新执行）。
+
+卸载：`.\tvb-transfer.exe service uninstall`，再执行 `.\issue-renew-cert.ps1 -Mode unschedule` 删除续期任务。
+
+### Linux（systemd）
+
+建议使用专用的非登录用户，安装目录归该用户所有：
+
+```bash
+sudo useradd --system --home-dir /opt/tvb-transfer --shell /usr/sbin/nologin tvb
+sudo chown -R tvb: /opt/tvb-transfer
+cd /opt/tvb-transfer
+sudo -u tvb ./tvb-transfer users add viewer
+sudo -u tvb bash ./issue-renew-cert.sh --mode setup
+sudo -u tvb bash ./issue-renew-cert.sh --mode issue --lego /opt/tvb-transfer/lego --accept-tos
+sudo ./tvb-transfer service install -user tvb
+sudo bash ./issue-renew-cert.sh --mode schedule --lego /opt/tvb-transfer/lego --service-user tvb
+journalctl -u tvb-transfer -f
+```
+
+- `service install` 生成 `/etc/systemd/system/tvb-transfer.service`（`Restart=on-failure`，只读系统目录，仅 config.json 所在目录可写），执行 `daemon-reload` 并 `enable --now`。`-user` 省略时使用 `$SUDO_USER`；以 root 运行需显式 `-user root`，不推荐。`sudo ./tvb-transfer service print-unit -user tvb` 可先预览生成的 unit，不改动系统。
+- 日志由 journald 管理：`journalctl -u tvb-transfer`；状态：`sudo ./tvb-transfer service status`。
+- `--mode schedule` 安装 `tvb-transfer-renew.service/.timer`，以同一服务用户每天两次检查续期，见 [CERTIFICATES.md](CERTIFICATES.md#自动续期)。
+- 升级：`sudo ./tvb-transfer service stop`，用 `sudo install -o tvb -g tvb -m 0755 新版目录/tvb-transfer ./tvb-transfer` 替换程序，再 `sudo ./tvb-transfer service start`。同样不要覆盖 `config.json`。
+- 卸载：`sudo ./tvb-transfer service uninstall`，`sudo bash ./issue-renew-cert.sh --mode unschedule`。
+
+## 从旧版本迁移
+
+### 本地数据目录改名
+
+旧版本默认使用 `certs/` 与 `users.json`；新版本默认改为 `.certs/` 与 `.users.json`，与 `.secrets/`、`.acme/` 一样以点开头，便于与程序文件区分并统一排除在版本库和发布包之外。升级时二选一：
+
+1. **改名（推荐）**：先停止服务，再在安装目录执行：
+
+   ```powershell
+   Rename-Item certs .certs
+   Rename-Item users.json .users.json
+   Remove-Item users.json.lock -ErrorAction SilentlyContinue
+   ```
+
+   Linux：`mv certs .certs && mv users.json .users.json && rm -f users.json.lock`。如旧 `config.json` 中显式写了 `certs/...` 或 `users.json`，同步改为新路径（或删去这些字段使用默认值）。改名会保留目录原有权限。
+
+2. **保留旧路径**：在 `config.json` 中显式写 `"cert_file": "certs/fullchain.pem"`、`"key_file": "certs/privkey.pem"`、`"users_file": "users.json"`，并在所有证书命令（包括 `-Mode schedule`）中加 `-CertificateDirectory certs`（Linux：`--certificate-dir certs`）。证书脚本发现配置中的 `cert_file` 与部署目标不一致时会给出警告。
+
+`.secrets/` 与 `.acme/` 位置未变，无需处理。
+
+### 从 Caddy + 第三方服务封装迁移（Windows Server 2025）
+
+旧部署由 Caddy 终止 HTTPS，并用第三方服务封装工具在后台运行程序。新版本由程序自身终止 TLS（证书由计划任务续期并热加载）、作为原生 Windows 服务运行，Caddy 和封装工具都不再需要。按顺序操作（管理员 PowerShell）：
+
+1. **准备证书与配置**：按 [CERTIFICATES.md](CERTIFICATES.md) 用 lego 签发证书并执行 `tls-check`；确认 `config.json` 中 `tls.enabled`、`auth.enabled` 均为 `true`，`tls.server_name` 为播放域名，`listen_port` 为路由器/云平台转发到本机的端口。lego 使用 DNS-01，可在 Caddy 仍在运行时完成。
+2. **停止并删除旧封装服务**：用 `Get-Service | Where-Object DisplayName -like '*tvb*'` 找到旧服务名，`Stop-Service <旧服务名>`，再用封装工具自带的卸载命令或 `sc.exe delete <旧服务名>` 删除。新服务默认名为 `tvb-transfer`，若与旧服务同名，必须先删除旧服务，否则 `service install` 会拒绝。
+3. **移除 Caddy 站点**：从 Caddyfile 删除该域名的站点块并 `caddy reload`；如 Caddy 只服务于本项目，直接停止并删除 Caddy 服务。避免 Caddy 继续为同一域名自动申请证书。
+4. **释放端口**：`Get-NetTCPConnection -State Listen -LocalPort 18080` 应无输出（端口按 `listen_port` 替换）。若原来路由器把公网端口转发到 Caddy 监听的端口，把转发目标改为 `listen_port`，或把 `listen_port` 改成原端口。旧的 Caddy 防火墙规则可在确认无用后删除。
+5. **安装服务与防火墙**：`.\tvb-transfer.exe service install`，`.\enable-public-access.ps1`。
+6. **注册续期任务**：`.\issue-renew-cert.ps1 -Mode schedule -LegoPath .\lego.exe`；如以前手动建过续期任务，删除旧任务，避免重复运行。
+7. **验证**：用手机移动网络访问 `https://<域名>:<公网端口>/healthz`，登录后应返回 `ok`；再用 VLC 打开 `/hls/live.m3u8`。
+
+服务不信任 `X-Forwarded-Proto`，迁移后不要再把 Caddy 以明文 HTTP 反向代理的方式接到认证入口。
+
+## 配置
+
+无参数运行时，优先读取**可执行文件旁的 `config.json`**，其次读取当前工作目录文件（适用于 `go run .`）。缺少配置时使用内置默认值，仍强制 HTTPS 和认证；配置错误会报错。修改配置后需要重启程序；更新账号文件和证书文件自动生效。
+
+```json
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 18080,
+  "proxy": "http://127.0.0.1:7897",
+  "page": "https://news.tvb.com/tc/live/C",
+  "source": "",
+  "quality": "720p",
+  "max_bandwidth": 0,
+  "live_delay": "30s",
+  "cache_mb": 64,
+  "timeout": "30s",
+  "retries": 2,
+  "connections": 6,
+  "prefetch": 4,
+  "tls": {
+    "enabled": true,
+    "server_name": "tvb.example.com",
+    "cert_file": ".certs/fullchain.pem",
+    "key_file": ".certs/privkey.pem"
+  },
+  "auth": {
+    "enabled": true,
+    "users_file": ".users.json"
+  }
+}
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `listen_host` / `listen_port` | 本机绑定地址和端口。`0.0.0.0` 接受 IPv4 网卡连接，`127.0.0.1` 仅本机，`::` 是 IPv6 通配地址；主机名必须解析到本机接口 |
+| `proxy` | 所有上游请求使用的 HTTP/HTTPS 代理 |
+| `quality` | `1080p`、`720p`、`auto`。固定档按实际分辨率选择；缺少目标时选择较低档，否则保留最低档 |
+| `max_bandwidth` | `auto` 模式的码率上限，单位 bit/s，`0` 不限制；固定画质优先 |
+| `live_delay` | 音视频共同起播目标的直播延迟，至少三个目标分片周期；`0s` 保留上游起播设置 |
+| `cache_mb` | 完整对象缓存容量，单位 MiB |
+| `timeout` | 单次共享下载总时限，包含等待和重试；TLS 握手和响应头另有较短时限 |
+| `retries` | 临时网络故障及 408/429/5xx、不完整响应的重试次数，0–5 |
+| `connections` | 下载并发上限；设为 1 时需同时设 `prefetch: 0` |
+| `prefetch` | 每份媒体清单末尾的分片预取数量，0 关闭，最大 16 |
+| `page` / `source` | 默认从官方接口解析；非空 `source` 可以指定可访问的 HLS 地址，其有效期由提供方决定 |
+| `tls.enabled` / `tls.server_name` | 启用入站 HTTPS；证书须覆盖指定主机名。最低 TLS 1.2 |
+| `tls.cert_file` / `tls.key_file` | PEM 完整证书链与私钥文件，相对配置目录；约每 5 秒在新握手时检查更新，旧证书仍有效时可承受更新过程中的临时不匹配 |
+| `auth.enabled` / `auth.users_file` | 启用账号认证与账号文件位置；认证要求同时开启 TLS |
+
+`listen_host` 是本机绑定接口；播放域名填在 `tls.server_name`。先前上游抽样发现 1080p50（约 4.28 Mbps）及 720p50（约 2.75 Mbps），以当前 `-probe` 输出为准。1080p 更需要稳定带宽，持续卡顿时可改为 `720p`。
+
+CLI 仍可覆盖文件配置：`-config <文件>`、`-listen 127.0.0.1:18081`、`-quality 720p`；全部选项见 `-h`。
+
+## 音视频同步
+
+实际分片检查确认视频 TS 不含音频，必须保留独立音轨。抽样中 AAC 首个 PTS 比 H.264 首个 PTS 晚约 42.7 毫秒，未发现 500 毫秒的编码时间戳偏差；这不能代替口型同步的主观判断。
+
+音视频 CDN 清单有时会相差一个 8 秒分片。新版使用选定视频和默认音轨的 `PROGRAM-DATE-TIME`，为同一播放会话选取共同起播时刻，将其传递给各子清单，并使用 `PRECISE=YES`，避免分别从各自窗口末尾定位。缺少可靠时间锚点、列表嵌套或目标已离开可用窗口时保留原有媒体时间线，不生成独立偏移。分片及 PTS/DTS 保持原样。
+
+该改动修正了起播同步隐患，尚不能保证消除所有 VLC 解码／音频输出延迟。更新后请重新打开地址对比。如仍稳定出现声音早于画面，可在 VLC“工具 → 轨道同步”试设正的音频延迟，例如 `+0.400s`，按口型微调。程序没有对所有客户端强行写入固定 500 毫秒补偿。参考 [VLC 官方说明](https://docs.videolan.me/vlc-user/desktop/3.0/en/basic/settings/adjustmentsandeffects.html)及 [HLS RFC 8216](https://www.rfc-editor.org/rfc/rfc8216.html)。
+
+## 公网与防火墙
+
+当前映射示例：`tvb.example.com:8443/TCP → 192.168.1.10:18080/TCP`。内网 IP 变化时需要更新映射，保持程序绑定 `0.0.0.0`。Windows 入站端口为 `18080`，公网 `8443` 由路由器／云平台放行；代理端口 `7897` 不需要对外开放。服务直接终止 TLS，不信任 `X-Forwarded-Proto`；不要把明文 HTTP 反向代理接到认证入口。
+
+Windows 可在管理员 PowerShell 执行 `./enable-public-access.ps1`。脚本读取相邻配置（或 `-ConfigPath` 指定的配置）的 `listen_port`，只放行当前程序的该 TCP 端口；支持 `-LocalPort` 覆盖和 `-RemoteAddress` 限制来源。Linux 防火墙、云平台安全组按环境配置。
+
+用手机移动网络访问 `https://tvb.example.com:8443/healthz`，浏览器登录后应返回 `ok`。未登录返回 401 属于正常保护行为；连接超时则仍应检查映射、防火墙和监听。原来的 `http://` 地址已不适用。
+
+本机测试可用以下命令，只在终端提示时输入密码，不要把密码写在 `-u` 后面。`--resolve` 保留域名校验和 SNI，同时直接连接本机，避免公网回环限制：
+
+```powershell
+curl.exe --noproxy "*" --resolve tvb.example.com:18080:127.0.0.1 -u viewer https://tvb.example.com:18080/healthz
+curl.exe --noproxy "*" -u viewer https://tvb.example.com:8443/healthz
+```
+
+## 诊断
+
+```powershell
+.\tvb-transfer.exe -probe -probe-segments 6
+.\tvb-transfer.exe -probe -quality 720p -probe-segments 6
+```
+
+探测显示实际画质、视频分片下载耗时及媒体时长，并验证密钥／初始化资源；不进行完整音视频解码或长时间播放。`-probe` 不启动监听，允许在尚未创建账号和证书时诊断上游。持续下载速度不足时，缓存不能弥补带宽缺口。
+
+- `/healthz`：本地进程健康，不代表上游可用。
+- `/stats`：请求、重试、失败、缓存命中、字节数等累计指标。
+- 清单短缓存、连接复用、有限预取及同一对象并发下载合并用于缓解网络波动。
+- 缓存容量不是进程内存硬上限；还需计算下载中的对象和响应，单对象最大 32 MiB。
+- 官方签名／Cookie 过期时自动刷新；上游清单顺序或结构改变后可能需要重新打开播放地址。
+
+如果 VLC 登录后无画面，先用浏览器验证 `/healthz` 登录后返回 `ok`，再确认 `/hls/live.m3u8` 能下载以 `#EXTM3U` 开头的清单。播放器日志若显示分片 `/hls/asset?...` 返回 **401 Unauthorized**，随后出现 `Failed to create demuxer`，应先排查分片认证。VLC 3.0.16 的默认 HLS 下载器只生成 Cookie 等请求头，不读取凭据库发送 Basic Authorization；其 401 报错与该故障一致，参考 [该版本官方实现](https://github.com/videolan/vlc/blob/3.0.16/modules/demux/adaptive/http/HTTPConnection.cpp#L397-L435)。退出旧播放器后安装 [官方 VLC 3.0.24 Windows x64](https://get.videolan.org/vlc/last/win64/vlc-3.0.24-win64.exe)，重新打开原地址登录。统一 `/hls/` 路径只能帮助支持凭据复用的播放器，不能补足旧版下载器缺失的认证功能。
+
+TVB 密钥地址 `https://ads.cdn.tvb.com/newskeys/live.key` 的部分后端只接受旧 RSA TLS 套件。程序仅对该 HTTPS 地址兼容 `TLS_RSA_WITH_AES_128_CBC_SHA`，最低 TLS 1.2，保持证书验证；其他地址使用常规 TLS 设置。旧套件不具备前向保密性，不修改系统 TLS 配置。
+
+## Google TV 桌面客户端（规划中）
+
+计划为 Google TV Streamer 开发一个充当设备桌面（launcher）的播放客户端，开机、唤醒或按 Home 键都直接播放 `https://<域名>:<端口>/hls/live.m3u8`，凭据保存在设备上、不写入 URL。**该客户端尚未开始实现**，需求、验收标准和注意事项见 [AGENTS.md](AGENTS.md#6-后续任务google-tv-桌面launcher客户端)。
+
+Google TV 不会弹出"选择默认桌面"的对话框，安装客户端后需由人通过 ADB 停用原生桌面，系统才会改用本 app（app 代码不会、也无权自动执行）：
+
+```bash
+adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx
+```
+
+恢复原生桌面：
+
+```bash
+adb shell pm enable com.google.android.apps.tv.launcherx
+```
+
+请始终保持设备的 ADB 调试开启，这是 app 出问题时唯一的退路。
+
+以下内容来自对 Android TV 的一般了解，**尚未在 Google TV Streamer 上实测**，部署时需在真机确认：
+
+1. 原生桌面的包名是否为 `com.google.android.apps.tv.launcherx`，可用 `adb shell pm list packages | grep launcher` 确认。
+2. 停用原生桌面后，按 Home 键是否确实进入本 app，还是需要另外停用其他包。
+3. 从休眠唤醒后，前台是否是本 app。
+4. 系统更新后原生桌面是否会被重新启用；如果会，更新后需重新执行上面的停用命令。
+
+## 从源码构建
+
+需要 Go 1.26 或更新版本；密码哈希和隐藏输入使用官方 `golang.org/x/crypto`、`x/term` 及 `x/sys`，版本固定在 `go.mod` / `go.sum`，编译进二进制。首次构建需要下载这些模块。第三方许可见 `THIRD_PARTY_NOTICES.txt`。
+
+```powershell
+Copy-Item config.example.json config.json   # 首次：本地配置，不提交
+go test ./...
+go vet ./...
+go build -trimpath -ldflags="-s -w" -o tvb-transfer.exe .
+.\build-release.ps1
+```
+
+Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示先停止）。跨平台发布命令为 `go run ./tools/release`，固定 `CGO_ENABLED=0`，输出到 `dist`；打包时把 `config.example.json` 作为 `config.json` 放入压缩包，从不读取本地 `config.json`。工具检查 PE／ELF 架构、Linux 无动态解释器依赖以及压缩包执行权限。在 Windows 上完成交叉编译不等于已在真实 Linux 环境执行验证。
+
+## 许可
+
+本项目以 [MIT 许可](LICENSE) 发布。依赖的第三方组件许可见 `THIRD_PARTY_NOTICES.txt`。本项目仅转发上游公开直播流，不授予任何节目内容的权利；使用者需自行遵守内容提供方的条款及当地法律。

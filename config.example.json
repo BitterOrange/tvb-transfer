@@ -1,0 +1,25 @@
+{
+  "listen_host": "0.0.0.0",
+  "listen_port": 18080,
+  "proxy": "http://127.0.0.1:7897",
+  "page": "https://news.tvb.com/tc/live/C",
+  "source": "",
+  "quality": "1080p",
+  "max_bandwidth": 0,
+  "live_delay": "30s",
+  "cache_mb": 64,
+  "timeout": "30s",
+  "retries": 2,
+  "connections": 6,
+  "prefetch": 4,
+  "tls": {
+    "enabled": true,
+    "server_name": "tvb.example.com",
+    "cert_file": ".certs/fullchain.pem",
+    "key_file": ".certs/privkey.pem"
+  },
+  "auth": {
+    "enabled": true,
+    "users_file": ".users.json"
+  }
+}

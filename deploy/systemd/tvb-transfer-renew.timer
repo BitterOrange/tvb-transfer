@@ -1,0 +1,13 @@
+# Template rendered by: sudo bash issue-renew-cert.sh --mode schedule
+# Activates @UNIT_NAME@.service twice a day; lego decides whether renewal is due.
+[Unit]
+Description=Twice-daily tvb-transfer certificate renewal check
+
+[Timer]
+OnCalendar=*-*-* 03:17:00
+OnCalendar=*-*-* 15:17:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
