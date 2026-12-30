@@ -1,0 +1,265 @@
+package io.github.bitterorange.livelauncher
+
+import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
+import io.github.bitterorange.livelauncher.player.Failure
+import io.github.bitterorange.livelauncher.player.PlaybackController
+import io.github.bitterorange.livelauncher.player.PlaybackStatus
+import io.github.bitterorange.livelauncher.ui.HiddenSequence
+import io.github.bitterorange.livelauncher.ui.MaintenancePanel
+import java.lang.ref.WeakReference
+
+/**
+ * The home screen: video, one large message, and the hidden maintenance pages.
+ * Extras of incoming intents are ignored, since any app may start this activity.
+ */
+@OptIn(UnstableApi::class)
+class MainActivity : ComponentActivity() {
+    private val app get() = application as App
+    private val handler = Handler(Looper.getMainLooper())
+    private val sequence = HiddenSequence(SystemClock::uptimeMillis)
+
+    private lateinit var message: View
+    private lateinit var messageTitle: TextView
+    private lateinit var messageDetail: TextView
+    private lateinit var maintenance: MaintenancePanel
+    private var playerView: PlayerView? = null
+    private var controller: PlaybackController? = null
+    private var started = false
+    private var holdPending = false
+
+    private val playbackListener = PlaybackController.Listener(::showPlayback)
+    private val openMaintenance = Runnable {
+        holdPending = false
+        handler.removeCallbacks(leaveSafeMode)
+        maintenance.open()
+        updateKeepScreenOn()
+    }
+    private val idleClose = Runnable { closeMaintenance() }
+    private val leaveSafeMode = Runnable { beginPlayback() }
+
+    private val clockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            controller?.onClockChanged()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        if (!app.crashGuard.safeMode) app.crashGuard.markStarting()
+        super.onCreate(savedInstanceState)
+        // Pressing HOME after an ordinary start (adb, app list) makes Android
+        // create a second instance in a HOME task. Only the newest one stays.
+        newest?.get()?.takeIf { it !== this }?.finishAndRemoveTask()
+        newest = WeakReference(this)
+
+        setContentView(R.layout.activity_main)
+        message = findViewById(R.id.message)
+        messageTitle = findViewById(R.id.message_title)
+        messageDetail = findViewById(R.id.message_detail)
+        maintenance = MaintenancePanel(this, findViewById(R.id.maintenance), findViewById(R.id.maintenance_content))
+
+        // Always enabled: there is nothing behind the home screen.
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (maintenance.isOpen) maintenance.back()
+                }
+            },
+        )
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        registerReceiver(clockReceiver, IntentFilter(Intent.ACTION_TIME_CHANGED), RECEIVER_NOT_EXPORTED)
+        if (maintenance.isOpen) onMaintenanceActivity()
+        if (app.crashGuard.safeMode) {
+            showMessage(getString(R.string.status_safe_mode), getString(R.string.status_no_action))
+            if (!maintenance.isOpen) handler.postDelayed(leaveSafeMode, app.crashGuard.safeModeDelayMs)
+        } else {
+            beginPlayback()
+        }
+        updateKeepScreenOn()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        started = false
+        unregisterReceiver(clockReceiver)
+        handler.removeCallbacksAndMessages(null)
+        cancelHold()
+        controller?.let {
+            it.removeListener(playbackListener)
+            playerView?.player = null
+            // Leaving in good order is not a failed start. In safe mode nothing
+            // was started, so the count stays.
+            if (it.stop(this)) app.crashGuard.markFinished()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // HOME was pressed. Playback that is running stays untouched.
+        closeMaintenance()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) cancelHold()
+    }
+
+    /** Null in safe mode, so that opening a page never starts the player. */
+    fun controllerOrNull(): PlaybackController? = controller
+
+    fun closeMaintenance() {
+        handler.removeCallbacks(idleClose)
+        maintenance.close()
+        if (started) {
+            val current = controller
+            if (current != null) {
+                current.ensurePlaying()
+            } else if (app.crashGuard.safeMode) {
+                handler.removeCallbacks(leaveSafeMode)
+                handler.postDelayed(leaveSafeMode, app.crashGuard.safeModeDelayMs)
+            }
+        }
+        updateKeepScreenOn()
+    }
+
+    /** Restarts the idle timer of the maintenance pages. */
+    fun onMaintenanceActivity() {
+        handler.removeCallbacks(idleClose)
+        if (started) handler.postDelayed(idleClose, maintenance.idleLimitMs)
+    }
+
+    // Lint mistakes this public Activity method for a library-internal one.
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode in SYSTEM_KEYS) return super.dispatchKeyEvent(event)
+        if (maintenance.isOpen) {
+            onMaintenanceActivity()
+            // The OK press that opened the page must not click its first button.
+            if (event.downTime == ignoredDownTime) return true
+            return super.dispatchKeyEvent(event)
+        }
+        if (event.action == KeyEvent.ACTION_UP || event.isCanceled) {
+            cancelHold()
+        } else if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            cancelHold()
+            if (sequence.onKeyDown(event.keyCode)) {
+                holdPending = true
+                ignoredDownTime = event.downTime
+                handler.postDelayed(openMaintenance, HiddenSequence.HOLD_MS)
+            }
+        }
+        // Everything else, including pause and unknown keys, has no effect.
+        return true
+    }
+
+    private var ignoredDownTime = -1L
+
+    private fun cancelHold() {
+        if (!holdPending) return
+        holdPending = false
+        handler.removeCallbacks(openMaintenance)
+    }
+
+    private fun beginPlayback() {
+        app.crashGuard.markStarting()
+        val current = controller ?: app.controller.also { controller = it }
+        if (playerView == null) {
+            playerView = PlayerView(this).apply {
+                useController = false
+                isFocusable = false
+                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                setKeepContentOnPlayerReset(true)
+            }.also { findViewById<ViewGroup>(R.id.video).addView(it) }
+        }
+        current.addListener(playbackListener)
+        current.start(this)
+        showPlayback()
+    }
+
+    private fun showPlayback() {
+        val current = controller ?: return
+        playerView?.let { if (it.player !== current.player) it.player = current.player }
+        when (val status = current.status) {
+            PlaybackStatus.Playing, PlaybackStatus.Idle -> message.visibility = View.GONE
+            PlaybackStatus.Connecting -> showMessage(getString(R.string.status_connecting), "")
+            PlaybackStatus.Buffering -> showMessage(getString(R.string.status_buffering), "")
+            PlaybackStatus.Starting ->
+                showMessage(getString(R.string.status_starting), getString(R.string.status_no_action))
+            PlaybackStatus.NeedsSetup -> showMessage(getString(R.string.status_needs_setup), "")
+            is PlaybackStatus.Waiting -> showMessage(
+                getString(describe(status)),
+                getString(R.string.status_retry_in, status.seconds) + "\n" + getString(R.string.status_no_action),
+            )
+        }
+        updateKeepScreenOn()
+    }
+
+    private fun describe(status: PlaybackStatus.Waiting): Int = when (status.failure) {
+        Failure.NETWORK -> R.string.failure_network
+        Failure.SERVER -> R.string.failure_server
+        Failure.UNAUTHORIZED -> R.string.failure_account
+        Failure.RATE_LIMITED -> R.string.failure_busy
+        Failure.CLOCK ->
+            if (status.failingForMs > CLOCK_PATIENCE_MS) R.string.failure_clock_long else R.string.failure_clock
+        Failure.TLS -> R.string.failure_tls
+        Failure.STALE_ASSET, Failure.BEHIND_LIVE, Failure.STUCK, Failure.DECODER, Failure.OTHER ->
+            R.string.failure_stalled
+    }
+
+    private fun showMessage(title: String, detail: String) {
+        messageTitle.text = title
+        messageDetail.text = detail
+        messageDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
+        message.visibility = View.VISIBLE
+    }
+
+    /**
+     * Stays on during outages too: the screensaver would stop this activity and
+     * with it the automatic retries. Only an unconfigured app lets it sleep.
+     */
+    private fun updateKeepScreenOn() {
+        if (controller?.status == PlaybackStatus.NeedsSetup && !maintenance.isOpen) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private companion object {
+        const val CLOCK_PATIENCE_MS = 10 * 60_000L
+        var newest: WeakReference<MainActivity>? = null
+
+        /** Left to the system; BACK arrives through the back dispatcher. */
+        val SYSTEM_KEYS = setOf(
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_VOLUME_UP,
+            KeyEvent.KEYCODE_VOLUME_DOWN,
+            KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_POWER,
+            KeyEvent.KEYCODE_SLEEP,
+            KeyEvent.KEYCODE_WAKEUP,
+        )
+    }
+}

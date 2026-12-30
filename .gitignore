@@ -30,9 +30,23 @@ users.json.lock
 # Local deployment config (copy from config.example.json)
 config.json
 
-# Future Android (Google TV launcher) client build output and signing material
+# Android (Google TV launcher) client build output and signing material
 android/**/build/
 android/.gradle/
 android/local.properties
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.apk
+*.aab
+*.hprof
+keystore.properties
+android/.kotlin/
+android/.idea/
+android/**/*.iml
+android/**/.cxx/
+android/captures/
+android/app/release/
+# Provisioning file with the playback password
+tv.json
