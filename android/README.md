@@ -44,7 +44,7 @@ keytool -genkeypair -v -keystore ~/keys/live-launcher.jks -alias live-launcher -
 
 ### 由 GitHub 自动签名发布
 
-推送 `v1.2.3` 形式的标签后，[发版流程](../.github/workflows/release.yml)会构建、签名并发布 `live-launcher.apk`。先在仓库的 **Settings → Environments** 新建名为 `release` 的环境，在 **Deployment branches and tags** 中只允许标签 `v*`，勾选 **Required reviewers** 并添加自己（不要勾选 Prevent self-review）。审批不能省：标签会运行它所指提交里的流程，没有审批时，任何能推送的人或工具都可以用改过的流程读走密钥。
+在 `main` 上[手动运行发版流程](../README.md#持续集成与发版)后，GitHub 会构建、签名并发布 `live-launcher.apk`。先在仓库的 **Settings → Environments** 新建名为 `release` 的环境，在 **Deployment branches and tags** 中只允许分支 `main`，勾选 **Required reviewers** 并添加自己（不要勾选 Prevent self-review）。限制为 `main` 后，其他分支上改过的流程读不到密钥；审批则确保每次签名都经过你本人。
 
 然后添加以下 Environment secrets：
 
