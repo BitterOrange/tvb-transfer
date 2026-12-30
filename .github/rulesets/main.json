@@ -1,5 +1,5 @@
 {
-  "name": "保护 main",
+  "name": "Protect main",
   "target": "branch",
   "enforcement": "active",
   "bypass_actors": [],
@@ -40,35 +40,35 @@
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "服务端 · 检查",
+            "context": "Server · Check",
             "integration_id": 15368
           },
           {
-            "context": "服务端 · 测试（Linux x64）",
+            "context": "Server · Test (Linux x64)",
             "integration_id": 15368
           },
           {
-            "context": "服务端 · 测试（Linux ARM64）",
+            "context": "Server · Test (Linux ARM64)",
             "integration_id": 15368
           },
           {
-            "context": "服务端 · 测试（Windows x64）",
+            "context": "Server · Test (Windows x64)",
             "integration_id": 15368
           },
           {
-            "context": "服务端 · 构建",
+            "context": "Server · Build",
             "integration_id": 15368
           },
           {
-            "context": "TV app · 测试",
+            "context": "TV App · Test",
             "integration_id": 15368
           },
           {
-            "context": "TV app · 检查",
+            "context": "TV App · Lint",
             "integration_id": 15368
           },
           {
-            "context": "TV app · 构建",
+            "context": "TV App · Build",
             "integration_id": 15368
           }
         ]

@@ -1,4 +1,4 @@
-name: 发版
+name: Release
 
 # Pushing a tag such as v1.2.3 on main publishes the server archives and the
 # signed TV app in one GitHub release.
@@ -19,7 +19,7 @@ defaults:
 
 jobs:
   version:
-    name: 发版 · 校验版本
+    name: Release · Verify Version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -49,12 +49,12 @@ jobs:
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
   checks:
-    name: 检查
+    name: Checks
     needs: version
     uses: ./.github/workflows/ci.yml
 
   app:
-    name: TV app · 签名打包
+    name: TV App · Sign
     needs: [version, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -100,7 +100,7 @@ jobs:
           retention-days: 14
 
   publish:
-    name: 发版 · 发布
+    name: Release · Publish
     needs: app
     runs-on: ubuntu-24.04
     timeout-minutes: 10

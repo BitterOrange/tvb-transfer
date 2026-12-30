@@ -1,6 +1,6 @@
 name: CI
 
-# Job names follow "目标 · 任务". The branch rules in .github/rulesets/main.json
+# Job names follow "Target · Task". The branch rules in .github/rulesets/main.json
 # require these names, so change both together.
 on:
   pull_request:
@@ -21,7 +21,7 @@ defaults:
 
 jobs:
   server-check:
-    name: 服务端 · 检查
+    name: Server · Check
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -45,7 +45,7 @@ jobs:
       - run: GOOS=linux GOARCH=arm64 go vet ./...
 
   server-test:
-    name: 服务端 · 测试（${{ matrix.name }}）
+    name: Server · Test (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +72,7 @@ jobs:
         run: go test -count=1 ${SKIP:+-skip "$SKIP"} ./...
 
   server-build:
-    name: 服务端 · 构建
+    name: Server · Build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -97,7 +97,7 @@ jobs:
           retention-days: 14
 
   app-test:
-    name: TV app · 测试
+    name: TV App · Test
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -115,7 +115,7 @@ jobs:
           retention-days: 7
 
   app-lint:
-    name: TV app · 检查
+    name: TV App · Lint
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -127,7 +127,7 @@ jobs:
         run: ./gradlew --no-daemon :app:lintDebug
 
   app-build:
-    name: TV app · 构建
+    name: TV App · Build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

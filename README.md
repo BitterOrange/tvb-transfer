@@ -451,7 +451,7 @@ Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示�
 
 ## 持续集成与发版
 
-任务统一命名为"目标 · 任务"，例如"服务端 · 构建"。
+任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。
 
 - **[CI](.github/workflows/ci.yml)**：每个 PR 和合并到 `main` 后运行。服务端做格式与静态检查，在 Linux x64、Linux ARM64、Windows x64 上测试，并打包三个平台；TV app 做单元测试、Lint 和构建。服务端压缩包可在运行页面下载，保留 14 天。
 - **[发版](.github/workflows/release.yml)**：推送 `v1.2.3` 形式的标签后，重新运行全部检查；你在运行页面批准后，签名 TV app，并把服务端和 TV app 发布到同一个 Release。标签必须指向 `main` 上的提交，且大于已有版本。
