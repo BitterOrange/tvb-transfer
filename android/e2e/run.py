@@ -1,0 +1,406 @@
+"""Drives the app on a Google TV emulator against the real relay.
+
+Usage: run.py <work directory> <home|recovery|soak> [soak minutes]
+"""
+import base64
+import json
+import os
+import re
+import signal
+import struct
+import subprocess
+import sys
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SDK = os.environ["ANDROID_HOME"]
+ADB = f"{SDK}/platform-tools/adb"
+APP = "io.github.bitterorange.livelauncher"
+STOCK = "com.google.android.apps.tv.launcherx"
+AVD = "e2e"
+
+WORK, SUITE = os.path.abspath(sys.argv[1]), sys.argv[2]
+SOAK_MINUTES = int(sys.argv[3]) if len(sys.argv) > 3 else 30
+OUT = f"{WORK}/out"
+PASSWORD = open(f"{WORK}/password").read().strip()
+
+emulator = relay = None
+results = []
+
+
+def log(text):
+    print(f"{time.strftime('%H:%M:%S')} {text}", flush=True)
+
+
+def adb(*args, data=None, timeout=60, check=True):
+    done = subprocess.run([ADB, *args], input=data, capture_output=True, timeout=timeout)
+    if check and done.returncode:
+        raise RuntimeError(f"adb {args[0]} failed: {(done.stdout + done.stderr).decode(errors='replace')[-400:]}")
+    return done.stdout
+
+
+def sh(command, **options):
+    return adb("shell", command, **options).decode(errors="replace").strip()
+
+
+def pid():
+    return sh(f"pidof {APP}", check=False)
+
+
+def focus():
+    found = re.findall(r"mCurrentFocus=(.*)", sh("dumpsys window", check=False))
+    return " ".join(found)
+
+
+def frame():
+    """Samples the screen: a list of (r, g, b)."""
+    raw = adb("exec-out", "screencap")
+    width, height = struct.unpack("<II", raw[:8])
+    pixels = raw[len(raw) - width * height * 4 :]
+    return [pixels[i : i + 3] for i in range(0, len(pixels), 97 * 4)]
+
+
+def picture():
+    """Mean brightness, and the share of samples that change within two seconds."""
+    before = frame()
+    time.sleep(2)
+    after = frame()
+    mean = sum(map(sum, after)) / len(after) / 3
+    changed = sum(max(abs(a - b) for a, b in zip(x, y)) > 24 for x, y in zip(before, after))
+    return mean, changed / len(after)
+
+
+def is_playing():
+    # Messages are white text on black, so they stay far below this brightness.
+    if APP not in focus():
+        return False
+    mean, changed = picture()
+    return mean > 40 and changed > 0.003
+
+
+def shot(name):
+    with open(f"{OUT}/{name}.png", "wb") as file:
+        file.write(adb("exec-out", "screencap", "-p"))
+
+
+def wait_playing(limit, since=None):
+    start = since or time.time()
+    while time.time() - start < limit:
+        if is_playing():
+            return round(time.time() - start)
+        time.sleep(1)
+    raise AssertionError(f"no moving picture after {limit} s: focus={focus()!r}, picture={picture()}, pid={pid()!r}")
+
+
+def survive():
+    """Lets the start count as healthy, so that the next kill does not lead to safe mode."""
+    time.sleep(95)
+
+
+# Environment
+
+
+def start_relay():
+    global relay
+    relay = subprocess.Popen([f"{WORK}/relay", "-config", f"{WORK}/relay.json"], stdout=open(f"{OUT}/relay.log", "a"), stderr=subprocess.STDOUT)
+    time.sleep(1)
+    assert relay.poll() is None, "the relay did not start"
+
+
+def stop_relay():
+    relay.terminate()
+    relay.wait(20)
+
+
+def boot():
+    global emulator
+    start = time.time()
+    emulator = subprocess.Popen(
+        [f"{SDK}/emulator/emulator", "-avd", AVD, "-no-window", "-no-audio", "-no-boot-anim", "-accel", "on",
+         "-gpu", "swiftshader_indirect", "-no-snapshot", "-no-metrics", "-dns-server", "127.0.0.1"],
+        stdout=open(f"{OUT}/emulator.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
+    while time.time() - start < 400:
+        assert emulator.poll() is None, "the emulator exited"
+        try:
+            if sh("getprop sys.boot_completed", timeout=10, check=False) == "1":
+                # Followed all the time, since a power cut loses the device's own buffer.
+                subprocess.Popen([ADB, "logcat", "-b", "all", "-v", "time"], stdout=open(f"{OUT}/logcat.txt", "a"))
+                return round(time.time() - start)
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(2)
+    raise RuntimeError("the emulator did not boot")
+
+
+def cut_power():
+    os.killpg(emulator.pid, signal.SIGKILL)
+    emulator.wait()
+    subprocess.run([ADB, "kill-server"], capture_output=True)
+    time.sleep(3)
+
+
+def setup():
+    subprocess.Popen([sys.executable, f"{HERE}/origin.py", f"{WORK}/media"])
+    subprocess.Popen(["sudo", sys.executable, f"{HERE}/dns.py"])
+    start_relay()
+    log(f"booted in {boot()} s")
+    time.sleep(60)  # First-boot work of the system.
+    adb("install", "-r", f"{WORK}/app.apk", timeout=300)
+    sh(f"am start -W -n {APP}/.MainActivity")
+    provider = f"content://{APP}.provision"
+    status = lambda: sh(f"content query --uri {provider}/status")
+    assert "stored=missing" in status(), status()
+    shot("setup-unconfigured")
+    write = lambda url: adb(
+        "shell", f"content write --uri {provider}/config",
+        data=json.dumps({"url": url, "username": "viewer", "password": PASSWORD}).encode())
+    write("http://relay.test:8443/hls/live.m3u8")
+    assert "rejected:NOT_HTTPS" in status(), status()
+    write("https://relay.test:8443/hls/live.m3u8")
+    assert "last_write=ok, stored=ready" in status(), status()
+    seconds = wait_playing(90)
+    shot("setup-playing")
+    return f"playing {seconds} s after the configuration was written"
+
+
+# Checks. Each one starts and ends with playback on screen.
+
+
+def disable_stock(cold):
+    sh(f"pm enable {STOCK}")
+    time.sleep(3)
+    sh(f"am start -W -a android.intent.action.MAIN -c android.intent.category.HOME {STOCK}")
+    time.sleep(15)
+    assert STOCK in focus(), f"the stock launcher did not open: {focus()}"
+    if cold:
+        sh(f"am force-stop {APP}")
+        time.sleep(2)
+    before = pid()
+    sh(f"pm disable-user --user 0 {STOCK}")
+    seconds = wait_playing(90)  # Nobody presses HOME.
+    if not cold:
+        assert pid() == before, "the app was restarted"
+    return seconds
+
+
+def replace_stock_launcher():
+    warm = [disable_stock(cold=False) for _ in range(5)]
+    survive()
+    cold = []
+    for _ in range(4):
+        cold.append(disable_stock(cold=True))
+        survive()
+    return f"playing after {warm} s (app running) and {cold} s (app stopped)"
+
+
+def home_and_back_keys():
+    before = pid()
+    sh("input keyevent " + " ".join(["4"] * 20))
+    sh("input keyevent 3 3 3")
+    wait_playing(15)
+    assert pid() == before, "the app was restarted"
+    instances = len(set(re.findall(r"Hist +#\d+: (ActivityRecord\{\S+ \S+ " + re.escape(APP) + ")", sh("dumpsys activity activities"))))
+    assert instances == 1, f"{instances} instances"
+    return "20x BACK and 3x HOME without an interruption"
+
+
+def other_keys():
+    before = pid()
+    # Digits, media keys, menu, channel and volume keys, colours, guide.
+    sh("input keyevent 7 8 16 82 85 86 126 127 87 88 89 90 166 167 24 25 183 184 185 186 172 165 23 66")
+    wait_playing(20)
+    assert pid() == before, "the app was restarted"
+    return "24 other keys have no effect"
+
+
+def system_settings():
+    sh("am start -W -a android.settings.SETTINGS")
+    time.sleep(5)
+    assert APP not in focus(), focus()
+    shot("home-settings")
+    sh("input keyevent 3")
+    return f"playing {wait_playing(30)} s after HOME"
+
+
+def maintenance_page():
+    device = {"id": 1, "command": "register", "name": "E2E Remote", "vid": 0x18D1, "pid": 0x2C42, "bus": "bluetooth",
+              "configuration": [{"type": 100, "data": [1]}, {"type": 101, "data": [103, 108, 105, 106, 28, 353, 158]}]}
+    steps = [device, {"id": 1, "command": "delay", "duration": 4000}]
+    for key, hold in [(103, 60), (103, 60), (108, 60), (108, 60), (105, 60), (106, 60), (105, 60), (106, 60), (28, 4000)]:
+        for value, delay in (1, hold), (0, 150):
+            steps.append({"id": 1, "command": "inject", "events": [1, key, value, 0, 0, 0]})
+            steps.append({"id": 1, "command": "delay", "duration": delay})
+    steps.append({"id": 1, "command": "delay", "duration": 3000})
+    visible = lambda: bool(re.search(r"\{\S+ V\S* \S+ \S+ #\S+ app:id/maintenance\}", sh(f"dumpsys activity {APP}/.MainActivity")))
+    assert not visible(), "the page was open before"
+    sh("uinput -", data="\n".join(map(json.dumps, steps)).encode())
+    time.sleep(2)
+    shot("home-maintenance")
+    assert visible(), "the page did not open"
+    sh("input keyevent 3")
+    time.sleep(2)
+    assert not visible(), "HOME did not close the page"
+    wait_playing(20)
+    return "opened by the hidden sequence, closed by HOME"
+
+
+def standby():
+    before = pid()
+    sh("input keyevent 223")
+    time.sleep(75)
+    assert "mWakefulness=Awake" not in sh("dumpsys power"), "the device did not sleep"
+    sh("input keyevent 224")
+    seconds = wait_playing(40)
+    return f"playing {seconds} s after waking up" + ("" if pid() == before else " (new process)")
+
+
+def power_cuts():
+    times = []
+    for _ in range(2):
+        survive()
+        cut_power()
+        start = time.time()
+        booted = boot()
+        total = wait_playing(400, since=start)
+        times.append(f"{total - booted} s after boot")
+        assert STOCK in sh("pm list packages -d"), "the stock launcher is enabled again"
+        shot(f"recovery-power-{len(times)}")
+    return "playing " + ", ".join(times)
+
+
+def crash():
+    survive()
+    before = pid()
+    sh(f"am crash {APP}")
+    seconds = wait_playing(60)
+    assert pid() != before, "the app did not crash"
+    return f"playing {seconds} s after the crash"
+
+
+def crash_loop():
+    survive()
+    for _ in range(3):
+        sh(f"am crash {APP}")
+        time.sleep(12)
+    shot("recovery-safe-mode")
+    assert not is_playing(), "no safe mode after three crashes"
+    return f"safe mode, then playing by itself after {wait_playing(150)} s"
+
+
+def server_restart():
+    before = pid()
+    stop_relay()
+    time.sleep(100)
+    shot("recovery-server-down")
+    assert not is_playing(), "still playing without a server"
+    start_relay()
+    seconds = wait_playing(120)
+    assert pid() == before, "the app was restarted"
+    return f"playing {seconds} s after the server returned"
+
+
+def network_outage():
+    before = pid()
+    rule = ["OUTPUT", "-o", "lo", "-p", "tcp", "--dport", "8443", "-j", "DROP"]
+    subprocess.run(["sudo", "iptables", "-I", *rule], check=True)
+    try:
+        time.sleep(360)
+        shot("recovery-outage")
+        assert not is_playing(), "still playing without a network"
+    finally:
+        subprocess.run(["sudo", "iptables", "-D", *rule], check=True)
+    seconds = wait_playing(150)
+    assert pid() == before, "the app was restarted"
+    return f"playing {seconds} s after a 6 min outage"
+
+
+def update():
+    survive()
+    adb("install", "-r", f"{WORK}/app.apk", timeout=300)
+    return f"playing {wait_playing(60)} s after installing over the running app"
+
+
+def soak():
+    before, end = pid(), time.time() + SOAK_MINUTES * 60
+    samples, misses, memory = 0, [], []
+    while time.time() < end:
+        samples += 1
+        if not is_playing():
+            misses.append(time.strftime("%H:%M:%S"))
+            shot(f"soak-miss-{len(misses)}")
+        if samples % 20 == 1:
+            found = re.search(r"TOTAL PSS:\s+(\d+)", sh(f"dumpsys meminfo {APP}"))
+            memory.append(int(found[1]) // 1024 if found else 0)
+        time.sleep(15)
+    assert pid() == before, "the app was restarted"
+    assert not misses, f"{len(misses)} of {samples} samples without a moving picture: {misses[:10]}"
+    return f"{SOAK_MINUTES} min, {samples} samples, memory {memory} MiB"
+
+
+def logcat():
+    with open(f"{OUT}/logcat.txt", errors="replace") as file:
+        return file.read()
+
+
+def no_password_in_log():
+    text = logcat()
+    basic = base64.b64encode(f"viewer:{PASSWORD}".encode()).decode()
+    assert PASSWORD not in text and basic not in text, "the password is in logcat"
+    return f"{text.count(chr(10))} lines checked"
+
+
+def no_anr():
+    lines = re.findall(rf".*ANR in {re.escape(APP)}.*", logcat())
+    assert not lines, "\n".join(lines[:5])
+    return "none"
+
+
+SUITES = {
+    "home": [replace_stock_launcher, home_and_back_keys, other_keys, system_settings, maintenance_page, standby],
+    "recovery": [lambda: f"playing after {disable_stock(cold=False)} s", power_cuts, crash, crash_loop,
+                 server_restart, network_outage, update],
+    "soak": [lambda: f"playing after {disable_stock(cold=False)} s", soak],
+}
+
+
+def check(name, action):
+    log(f"--- {name}")
+    try:
+        detail, passed = action(), True
+    except Exception as error:
+        traceback.print_exc()
+        detail, passed = f"{type(error).__name__}: {error}", False
+        slug = name.replace(" ", "-")
+        for file, command in {
+            "png": ("exec-out", "screencap", "-p"),
+            "activity.txt": ("shell", f"dumpsys activity activities; dumpsys window; dumpsys activity {APP}/.MainActivity"),
+        }.items():
+            try:
+                with open(f"{OUT}/failed-{slug}.{file}", "wb") as target:
+                    target.write(adb(*command, timeout=90, check=False))
+            except Exception as problem:
+                log(f"could not save {file}: {problem}")
+    results.append((name, passed, detail))
+    log(f"{'PASS' if passed else 'FAIL'} {name}: {detail}")
+    return passed
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    if check("setup", setup):
+        for action in SUITES[SUITE]:
+            name = action.__name__.replace("_", " ")
+            check("disable stock launcher" if "lambda" in name else name, action)
+        check("no password in log", no_password_in_log)
+        check("no anr", no_anr)
+    summary = [f"### Emulator test: {SUITE}", "", "| Check | Result | Detail |", "| --- | --- | --- |"]
+    summary += [f"| {n} | {'pass' if ok else '**FAIL**'} | {' '.join(d.split())[:300].replace('|', '/')} |" for n, ok, d in results]
+    with open(os.environ.get("GITHUB_STEP_SUMMARY", f"{OUT}/summary.md"), "a") as file:
+        file.write("\n".join(summary) + "\n")
+    if emulator and emulator.poll() is None:
+        cut_power()
+    sys.exit(not all(ok for _, ok, _ in results))
+
+
+main()

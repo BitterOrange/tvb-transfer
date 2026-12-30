@@ -454,6 +454,7 @@ Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示�
 任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。
 
 - **[CI](.github/workflows/ci.yml)**：每个 PR 和合并到 `main` 后运行。服务端做格式与静态检查，在 Linux x64、Linux ARM64、Windows x64 上测试，并打包三个平台；TV app 做单元测试、Lint 和构建。服务端压缩包可在运行页面下载，保留 14 天。
+- **[模拟器测试](.github/workflows/emulator.yml)**：在带硬件加速的 Google TV 模拟器（Android 14）上测试 TV app 的桌面接管、断电冷启动、断网和服务端重启后的恢复，以及连续播放。耗时较长，不影响合并；在 **Actions → Emulator Test → Run workflow** 手动运行，可填写连续播放的分钟数。它不能代替真机检查。
 - **[发版](.github/workflows/release.yml)**：在 `main` 上手动运行并填写版本号。流程会重新运行全部检查；你在运行页面批准后，签名 TV app，再创建 `v1.2.3` 形式的标签，并把服务端和 TV app 发布到同一个 Release。版本号必须大于已有版本。**标签由流程创建，不要手动推送**；中途失败不会留下标签，修好后可用同一版本号重来。
 
 首次发版前先配置签名密钥，见 [android/README.md](android/README.md#由-github-自动签名发布)；缺少密钥时发版会失败，不会发布未签名的 app。

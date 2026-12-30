@@ -77,6 +77,7 @@
 | `android/` | Google TV 桌面客户端"直播桌面"（Kotlin + Media3），结构见 [android/README.md](android/README.md)；不进入 Go 发布包 |
 | `.github/workflows/ci.yml` | PR 与 `main` 的检查、测试和构建；同时被发版流程复用 |
 | `.github/workflows/release.yml` | 在 `main` 上手动运行并填写版本号：签名 TV app，创建 `vX.Y.Z` 标签，与服务端一起发布到 GitHub Release |
+| `.github/workflows/emulator.yml`、`android/e2e/` | 在带硬件加速的 Google TV 模拟器上，用真实服务端和合成测试流做 TV app 端到端测试 |
 | `.github/actions/setup-android/`、`.github/scripts/check-apk.sh` | CI 的 Android 工具链安装；检查 APK 的签名、包名、版本和 HOME 声明 |
 | `.github/rulesets/main.json` | `main` 分支保护规则，由仓库管理员在网页导入 |
 | `config.example.json` | 公开配置模板（发布包中作为 `config.json`） |
@@ -153,6 +154,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
   - 任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。`.github/rulesets/main.json` 按任务名要求检查通过，**改名、增删任务时两处同步修改**，并提醒管理员更新已导入的规则，否则 PR 无法合并。
   - 第三方 action 固定到完整提交号并注明版本；只使用 `actions/*` 官方 action。
   - TV app 的签名密钥只存在于 `release` 环境的 Secrets，仅供"TV App · Sign"使用，读取前需仓库所有者批准；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
+  - 模拟器测试（`TV App · Emulator Test (...)`）耗时长，不是合并 PR 的必过检查；手动运行，或在开发分支改动该测试时自动运行。它构建的 APK 加入了测试 CA，绝不上传或发布；截图和日志会公开，只能使用合成流和临时账号。
   - Windows 测试任务按名字排除 3 个只适用于 Linux 路径的 systemd 测试，它们在两个 Linux 任务中运行。
   - 标签只由发版流程创建，不要手动推送。运行发版流程会公开发布，只有用户明确要求并给出版本号时才能触发：`gh api -X POST repos/{owner}/{repo}/actions/workflows/release.yml/dispatches -f ref=main -f "inputs[version]=1.2.3"`。签名审批由用户本人在网页完成，代理不得代为批准。
 - 服务安装（详见 README"安装为系统服务"）：

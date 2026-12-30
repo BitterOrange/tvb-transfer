@@ -1,0 +1,79 @@
+name: Emulator Test
+
+# Long end-to-end checks of the TV app on a hardware-accelerated Google TV
+# emulator, against the real relay and synthetic media. Not required for a
+# merge. Runs by hand, and when the test itself changes on a branch.
+on:
+  workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: Minutes of continuous playback (at most 300)
+        type: number
+        default: 30
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/emulator.yml
+      - android/e2e/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  emulator:
+    name: TV App · Emulator Test (${{ matrix.title }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { title: Home, suite: home }
+          - { title: Recovery, suite: recovery }
+          - { title: Soak, suite: soak }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.x
+      - uses: ./.github/actions/setup-android
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -w /dev/kvm
+      - name: Install the emulator
+        run: |
+          image="system-images;android-34;google-tv;x86"
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          (set +o pipefail; yes | "$tools/sdkmanager" --install emulator "$image" > /dev/null)
+          echo no | "$tools/avdmanager" create avd -n e2e -k "$image" --device tv_720p
+          config=$(find ~ -path '*/avd/e2e.avd/config.ini' 2> /dev/null | head -1)
+          printf 'hw.ramSize=3072\nhw.cpu.ncore=4\n' >> "$config"
+          command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+      - name: Build the relay, the test media and the app
+        run: android/e2e/prepare.sh "$RUNNER_TEMP/e2e"
+      - name: Test
+        env:
+          SOAK_MINUTES: ${{ inputs.soak_minutes || 30 }}
+        run: python3 android/e2e/run.py "$RUNNER_TEMP/e2e" "${{ matrix.suite }}" "$SOAK_MINUTES"
+      # Screenshots and logs only. The app of this test is never uploaded.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: emulator-${{ matrix.suite }}
+          path: ${{ runner.temp }}/e2e/out
+          retention-days: 7
