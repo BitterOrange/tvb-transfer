@@ -156,6 +156,11 @@ def cut_power():
 
 
 def setup():
+    # The emulator trusts the adb key that exists when it starts.
+    key = os.path.expanduser("~/.android/adbkey")
+    if not os.path.exists(key):
+        os.makedirs(os.path.dirname(key), exist_ok=True)
+        subprocess.run([ADB, "keygen", key], check=True)
     subprocess.Popen([sys.executable, f"{HERE}/origin.py", f"{WORK}/media"])
     subprocess.Popen(["sudo", sys.executable, f"{HERE}/dns.py"])
     start_relay()
