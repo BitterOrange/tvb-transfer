@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import traceback
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.environ["ANDROID_HOME"]
@@ -53,11 +54,15 @@ def focus():
     return " ".join(found)
 
 
-def frame():
-    """Samples the screen: a list of (r, g, b)."""
+def screen():
     raw = adb("exec-out", "screencap")
     width, height = struct.unpack("<II", raw[:8])
-    pixels = raw[len(raw) - width * height * 4 :]
+    return width, height, raw[len(raw) - width * height * 4 :]
+
+
+def frame():
+    """Samples the screen: a list of (r, g, b)."""
+    pixels = screen()[2]
     return [pixels[i : i + 3] for i in range(0, len(pixels), 97 * 4)]
 
 
@@ -79,9 +84,19 @@ def is_playing():
     return mean > 40 and changed > 0.003
 
 
-def shot(name):
+def shot(name, step=4):
+    """Saves the screen, and prints a thumbnail for readers of the log alone."""
     with open(f"{OUT}/{name}.png", "wb") as file:
         file.write(adb("exec-out", "screencap", "-p"))
+    width, height, pixels = screen()
+    rows = b"".join(
+        b"\0" + b"".join(pixels[i : i + 3] for i in range(y * width * 4, (y + 1) * width * 4 - 3, step * 4))
+        for y in range(0, height, step))
+    size = (-(-width // step), -(-height // step))
+    chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", *size, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+    print(f"::group::Thumbnail\nimage {name} {base64.b64encode(png).decode()}\n::endgroup::", flush=True)
 
 
 def wait_playing(limit, since=None):
@@ -364,6 +379,16 @@ SUITES = {
 }
 
 
+def report(name, pattern, count):
+    """Prints the last matching lines of a log file."""
+    try:
+        with open(f"{OUT}/{name}", errors="replace") as file:
+            lines = [line.rstrip()[:240] for line in file if re.search(pattern, line)]
+    except FileNotFoundError:
+        lines = ["(no such file)"]
+    print(f"::group::{name}", *lines[-count:], "::endgroup::", sep="\n", flush=True)
+
+
 def check(name, action):
     log(f"--- {name}")
     try:
@@ -372,8 +397,13 @@ def check(name, action):
         traceback.print_exc()
         detail, passed = f"{type(error).__name__}: {error}", False
         slug = name.replace(" ", "-")
+        report("emulator.log", r".", 25)
+        report("logcat.txt", rf"ANR in|FATAL|Force stopping {APP}|am_(kill|crash|anr|proc_died)|livelauncher.*(START|died|Start proc)", 40)
+        try:
+            shot(f"failed-{slug}")
+        except Exception as problem:
+            log(f"no screenshot: {problem}")
         for file, command in {
-            "png": ("exec-out", "screencap", "-p"),
             "activity.txt": ("shell", f"dumpsys activity activities; dumpsys window; dumpsys activity {APP}/.MainActivity"),
         }.items():
             try:

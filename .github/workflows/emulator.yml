@@ -57,11 +57,16 @@ jobs:
           test -w /dev/kvm
       - name: Install the emulator
         run: |
+          # avdmanager and the emulator have different defaults on this machine.
+          echo "ANDROID_AVD_HOME=$RUNNER_TEMP/avd" >> "$GITHUB_ENV"
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
+          mkdir -p "$ANDROID_AVD_HOME"
           image="system-images;android-34;google-tv;x86"
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
           (set +o pipefail; yes | "$tools/sdkmanager" --install emulator "$image" > /dev/null)
           echo no | "$tools/avdmanager" create avd -n e2e -k "$image" --device tv_720p
-          config=$(find ~ -path '*/avd/e2e.avd/config.ini' 2> /dev/null | head -1)
+          config=$ANDROID_AVD_HOME/e2e.avd/config.ini
+          sed -i '/^hw\.ramSize/d; /^hw\.cpu\.ncore/d' "$config"
           printf 'hw.ramSize=3072\nhw.cpu.ncore=4\n' >> "$config"
           command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
       - name: Build the relay, the test media and the app
