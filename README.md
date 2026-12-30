@@ -454,19 +454,21 @@ Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示�
 任务统一命名为"目标 · 任务"，例如"服务端 · 构建"。
 
 - **[CI](.github/workflows/ci.yml)**：每个 PR 和合并到 `main` 后运行。服务端做格式与静态检查，在 Linux x64、Linux ARM64、Windows x64 上测试，并打包三个平台；TV app 做单元测试、Lint 和构建。服务端压缩包可在运行页面下载，保留 14 天。
-- **[发版](.github/workflows/release.yml)**：推送 `v1.2.3` 形式的标签后，重新运行全部检查，再签名 TV app，并把服务端和 TV app 发布到同一个 Release。标签必须指向 `main` 上的提交，且大于已有版本。
+- **[发版](.github/workflows/release.yml)**：推送 `v1.2.3` 形式的标签后，重新运行全部检查；你在运行页面批准后，签名 TV app，并把服务端和 TV app 发布到同一个 Release。标签必须指向 `main` 上的提交，且大于已有版本。
 
 首次发版前先配置签名密钥，见 [android/README.md](android/README.md#由-github-自动签名发布)；缺少密钥时发版会失败，不会发布未签名的 app。
 
 ```bash
-git switch main && git pull
+git switch main
+git pull
 ```
 
 ```bash
-git tag v1.2.3 && git push origin v1.2.3
+git tag v1.2.3
+git push origin v1.2.3
 ```
 
-**分支保护**：规则保存在 [`.github/rulesets/main.json`](.github/rulesets/main.json)，在 **Settings → Rules → Rulesets → New ruleset → Import a ruleset** 导入后生效。启用后 `main` 只能通过 PR 修改，必须通过全部 CI 检查并解决所有评论，禁止强推和删除。不要求他人审批，对管理员同样生效。
+**分支保护**：规则保存在 [`.github/rulesets/main.json`](.github/rulesets/main.json)。等 CI 文件合并到 `main` 后，在 **Settings → Rules → Rulesets → New ruleset → Import a ruleset** 导入后生效。启用后 `main` 只能通过 PR 修改，必须通过全部 CI 检查并解决所有评论，禁止强推和删除。不要求他人审批，对管理员同样生效。
 
 ## 许可
 

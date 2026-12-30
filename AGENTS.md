@@ -152,7 +152,8 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 - CI 与发版（使用说明见 README"持续集成与发版"）：
   - 任务名统一为"目标 · 任务"。`.github/rulesets/main.json` 按任务名要求检查通过，**改名、增删任务时两处同步修改**，并提醒管理员更新已导入的规则，否则 PR 无法合并。
   - 第三方 action 固定到完整提交号并注明版本；只使用 `actions/*` 官方 action。
-  - TV app 的签名密钥只存在于 `release` 环境的 Secrets，只有"TV app · 签名打包"能读取；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
+  - TV app 的签名密钥只存在于 `release` 环境的 Secrets，仅供"TV app · 签名打包"使用，读取前需仓库所有者批准；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
+  - Windows 测试任务按名字排除 3 个只适用于 Linux 路径的 systemd 测试，它们在两个 Linux 任务中运行。
   - 推送标签会公开发布，只有用户明确要求时才能推送。
 - 服务安装（详见 README"安装为系统服务"）：
 

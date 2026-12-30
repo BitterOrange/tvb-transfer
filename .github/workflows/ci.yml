@@ -52,7 +52,11 @@ jobs:
         include:
           - { name: Linux x64, runner: ubuntu-24.04 }
           - { name: Linux ARM64, runner: ubuntu-24.04-arm }
-          - { name: Windows x64, runner: windows-2025 }
+          # These three render systemd units from Linux paths, which are not
+          # absolute on Windows. Both Linux jobs run them.
+          - name: Windows x64
+            runner: windows-2025
+            skip: ^(TestServiceCLIPrintUnit|TestRenderSystemdUnitHardening|TestSystemdInstallAndUninstallSequence)$
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -63,7 +67,9 @@ jobs:
         with:
           go-version: 1.26.x
           check-latest: true
-      - run: go test -count=1 ./...
+      - env:
+          SKIP: ${{ matrix.skip }}
+        run: go test -count=1 ${SKIP:+-skip "$SKIP"} ./...
 
   server-build:
     name: 服务端 · 构建

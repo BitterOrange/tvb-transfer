@@ -35,7 +35,7 @@ keytool -genkeypair -v -keystore ~/keys/live-launcher.jks -alias live-launcher -
 | `LIVE_LAUNCHER_KEY_PASSWORD`（可省略，默认同上面的密码） | `liveLauncher.keyPassword` |
 
 ```bash
-./gradlew :app:assembleRelease -PliveLauncher.version=1.2.3
+./gradlew :app:assembleRelease "-PliveLauncher.version=1.2.3"
 ```
 
 输出为 `app/build/outputs/apk/release/app-release.apk`。未配置签名时构建会失败，不会退回 debug 签名。**keystore 和密码至少备份两处**：丢失后无法升级，只能先恢复原生桌面再卸载重装。
@@ -44,7 +44,9 @@ keytool -genkeypair -v -keystore ~/keys/live-launcher.jks -alias live-launcher -
 
 ### 由 GitHub 自动签名发布
 
-推送 `v1.2.3` 形式的标签后，[发版流程](../.github/workflows/release.yml)会构建、签名并发布 `live-launcher.apk`。先在仓库的 **Settings → Environments** 新建名为 `release` 的环境，在 **Deployment branches and tags** 中只允许标签 `v*`，再添加以下 Environment secrets：
+推送 `v1.2.3` 形式的标签后，[发版流程](../.github/workflows/release.yml)会构建、签名并发布 `live-launcher.apk`。先在仓库的 **Settings → Environments** 新建名为 `release` 的环境，在 **Deployment branches and tags** 中只允许标签 `v*`，勾选 **Required reviewers** 并添加自己（不要勾选 Prevent self-review）。审批不能省：标签会运行它所指提交里的流程，没有审批时，任何能推送的人或工具都可以用改过的流程读走密钥。
+
+然后添加以下 Environment secrets：
 
 | Secret | 内容 |
 | --- | --- |
@@ -56,7 +58,7 @@ keytool -genkeypair -v -keystore ~/keys/live-launcher.jks -alias live-launcher -
 生成 Base64 文件，把内容粘贴到 Secret 后立即删除该文件：
 
 ```bash
-base64 -w0 ~/keys/live-launcher.jks > ~/keys/live-launcher.b64
+base64 < ~/keys/live-launcher.jks | tr -d '\n' > ~/keys/live-launcher.b64
 ```
 
 Windows PowerShell：
