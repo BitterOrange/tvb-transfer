@@ -300,11 +300,15 @@ def crash():
 
 def crash_loop():
     survive()
-    for _ in range(3):
+    # The first crash ends a healthy run and does not count. The next three end
+    # starts that are only seconds old, and only then safe mode begins.
+    for crashes in range(1, 5):
         sh(f"am crash {APP}")
         time.sleep(12)
+        if crashes < 4:
+            assert is_playing(), f"not playing after crash {crashes}"
     shot("recovery-safe-mode")
-    assert not is_playing(), "no safe mode after three crashes"
+    assert APP in focus() and not is_playing(), "no safe mode after three early crashes"
     return f"safe mode, then playing by itself after {wait_playing(150)} s"
 
 
