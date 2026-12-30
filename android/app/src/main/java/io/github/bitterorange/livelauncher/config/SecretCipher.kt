@@ -5,6 +5,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -25,12 +26,25 @@ interface SecretCipher {
     fun open(secret: SealedSecret, context: ByteArray): ByteArray
 }
 
-/** AES-256-GCM with a non-exportable Android Keystore key. */
-class KeystoreCipher(private val alias: String = "live-launcher-config-v1") : SecretCipher {
-    override fun seal(plaintext: ByteArray, context: ByteArray): SealedSecret = try {
-        seal(plaintext, context, existingKey() ?: createKey())
-    } catch (_: KeyPermanentlyInvalidatedException) {
-        seal(plaintext, context, createKey())
+/** Where the encryption key lives; replaced by a key in memory in tests. */
+interface KeySource {
+    /** Null only if there is no key. Throws if the keystore cannot tell. */
+    fun existing(): SecretKey?
+
+    /** Replaces an existing key. */
+    fun create(): SecretKey
+}
+
+/** AES-256-GCM. */
+class AesGcmCipher(private val keys: KeySource) : SecretCipher {
+    override fun seal(plaintext: ByteArray, context: ByteArray): SealedSecret {
+        try {
+            keys.existing()?.let { return seal(plaintext, context, it) }
+        } catch (_: GeneralSecurityException) {
+            // Whatever is wrong with the old key, new data deserves a new one.
+        } catch (_: ProviderException) {
+        }
+        return seal(plaintext, context, keys.create())
     }
 
     private fun seal(plaintext: ByteArray, context: ByteArray, key: SecretKey): SealedSecret {
@@ -41,8 +55,8 @@ class KeystoreCipher(private val alias: String = "live-launcher-config-v1") : Se
     }
 
     override fun open(secret: SealedSecret, context: ByteArray): ByteArray {
-        val key = existingKey() ?: throw SecretLostException()
         try {
+            val key = keys.existing() ?: throw SecretLostException()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, secret.iv))
             cipher.updateAAD(context)
@@ -54,14 +68,20 @@ class KeystoreCipher(private val alias: String = "live-launcher-config-v1") : Se
         }
     }
 
-    private fun existingKey(): SecretKey? {
-        val store = KeyStore.getInstance(PROVIDER).apply { load(null) }
-        // containsAlias separates "no key" from a keystore that is not answering.
-        if (!store.containsAlias(alias)) return null
-        return store.getKey(alias, null) as? SecretKey
+    private companion object {
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val TAG_BITS = 128
     }
+}
 
-    private fun createKey(): SecretKey {
+/** One non-exportable Android Keystore key. */
+class AndroidKeySource(private val alias: String = "live-launcher-config-v1") : KeySource {
+    // Not containsAlias(): it also answers false when the keystore has failed,
+    // while getKey() returns null only for a missing key and throws otherwise.
+    override fun existing(): SecretKey? =
+        KeyStore.getInstance(PROVIDER).apply { load(null) }.getKey(alias, null) as? SecretKey
+
+    override fun create(): SecretKey {
         val spec = KeyGenParameterSpec.Builder(
             alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
@@ -78,7 +98,5 @@ class KeystoreCipher(private val alias: String = "live-launcher-config-v1") : Se
 
     private companion object {
         const val PROVIDER = "AndroidKeyStore"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val TAG_BITS = 128
     }
 }

@@ -1,8 +1,8 @@
 package io.github.bitterorange.livelauncher.recovery
 
 /**
- * Detects a start that never reaches healthy playback, whatever killed it:
- * an exception, a native crash or an ANR. The system restarts a crashing HOME
+ * Detects starts that die early, whatever killed them: an exception, a native
+ * crash or an ANR. The system restarts a crashing HOME
  * app forever, so the app itself has to notice the loop. Counts starts and
  * never looks at the clock, which can jump after a power cut.
  */
@@ -31,14 +31,17 @@ class CrashGuard(private val store: Store) {
         store.unfinishedStarts = (store.unfinishedStarts + 1).coerceAtMost(MAX)
     }
 
-    /** Stable playback, or the app went to the background in good order. */
+    /** The process survived [SURVIVAL_MS] on screen, or left it in good order. */
     fun markFinished() {
         marked = false
         if (store.unfinishedStarts != 0) store.unfinishedStarts = 0
     }
 
-    private companion object {
-        const val LIMIT = 3
-        const val MAX = 100
+    companion object {
+        /** Not tied to playback: an outage is no crash, and power may fail during one. */
+        const val SURVIVAL_MS = 90_000L
+
+        private const val LIMIT = 3
+        private const val MAX = 100
     }
 }

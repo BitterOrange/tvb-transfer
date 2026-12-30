@@ -21,6 +21,7 @@ import kotlin.concurrent.thread
  */
 class ProvisionProvider : ContentProvider() {
     @Volatile private var lastResult = "none"
+    @Volatile private var running: Thread? = null
 
     override fun onCreate(): Boolean = true
 
@@ -28,13 +29,13 @@ class ProvisionProvider : ContentProvider() {
         if (uri.path != "/config" || !mode.startsWith("w")) throw FileNotFoundException("unsupported")
         val (input, output) = ParcelFileDescriptor.createReliablePipe()
         lastResult = "pending"
-        thread(name = "provision") {
+        running = thread(name = "provision") {
             lastResult = ParcelFileDescriptor.AutoCloseInputStream(input).use(::accept)
         }
         return output
     }
 
-    private fun accept(stream: InputStream): String = try {
+    internal fun accept(stream: InputStream): String = try {
         val config = ConfigParser.parseJson(readLimited(stream))
         (requireContext().applicationContext as App).saveConfig(config)
         "ok"
@@ -53,6 +54,9 @@ class ProvisionProvider : ContentProvider() {
         sortOrder: String?,
     ): Cursor? {
         if (uri.path != "/status") return null
+        // The writing command does not wait for the result, but this caller does,
+        // and meanwhile keeps the process from being frozen or killed.
+        running?.join(WAIT_MS)
         val stored = when ((requireContext().applicationContext as App).configStore.load()) {
             is StoredConfig.Ready -> "ready"
             is StoredConfig.PasswordLost -> "password_lost"
@@ -68,6 +72,8 @@ class ProvisionProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
     internal companion object {
+        private const val WAIT_MS = 20_000L
+
         /** Stops one byte past the limit, which the parser then rejects. */
         @Throws(IOException::class)
         fun readLimited(stream: InputStream): ByteArray {

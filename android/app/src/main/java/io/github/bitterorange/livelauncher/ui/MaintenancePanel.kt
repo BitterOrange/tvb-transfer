@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.core.widget.doAfterTextChanged
 import androidx.media3.common.util.UnstableApi
 import io.github.bitterorange.livelauncher.App
 import io.github.bitterorange.livelauncher.BuildConfig
@@ -181,12 +182,14 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
         }
         val followDefault = button(R.string.audio_default) { choose(null) }
         if (chosen == null) followDefault.text = selected(followDefault.text)
+        var current = followDefault
         for (track in tracks) {
             val item = button(R.string.audio_default) { choose(AudioPreference(track.label, track.language, track.index)) }
             item.text = if (track == chosen) selected(describe(track)) else describe(track)
+            if (track == chosen) current = item
         }
         button(R.string.back) { showMenu() }
-        followDefault.requestFocus()
+        current.requestFocus() // A second OK press repeats the choice instead of undoing it.
     }
 
     private fun selected(text: CharSequence) = activity.getString(R.string.audio_selected, text)
@@ -262,6 +265,8 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
             layoutParams = LinearLayout.LayoutParams(dp(760), LinearLayout.LayoutParams.WRAP_CONTENT)
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             isSaveEnabled = false
+            // Keys pressed on the on-screen keyboard never reach the activity.
+            doAfterTextChanged { if (isOpen) activity.onMaintenanceActivity() }
             content.addView(this)
         }
     }

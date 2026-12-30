@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -12,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
@@ -49,9 +51,10 @@ class PlaybackController(
     private val loadConfig: () -> StoredConfig,
     private val background: Executor,
     private val audioPreference: () -> AudioPreference?,
-    private val onHealthy: () -> Unit,
     private val baseClient: OkHttpClient = OkHttpClient(),
     private val buildPlayer: (Context) -> ExoPlayer = { ExoPlayer.Builder(it).build() },
+    /** The keystore never answered. Only a new process gets a new connection to it. */
+    private val onHung: () -> Unit = { Process.killProcess(Process.myPid()) },
 ) {
     fun interface Listener {
         fun onPlaybackChanged()
@@ -86,11 +89,13 @@ class PlaybackController(
     private var loadingConfig = false
     private var attemptActive = false
     private var configFailures = 0
+    private var loadStartedAt = 0L
 
     private var lastPosition = C.TIME_UNSET
     private var lastProgressAt = 0L
     private var progressSince = C.TIME_UNSET
-    private var reportedHealthy = false
+    private var suppressedSince = C.TIME_UNSET
+    private val period = Timeline.Period()
 
     fun addListener(listener: Listener) {
         listeners += listener
@@ -203,7 +208,10 @@ class PlaybackController(
             open(known)
             return
         }
+        // Without this a slow keystore would look like a dead, black screen.
+        if (status == PlaybackStatus.Idle) setStatus(PlaybackStatus.Starting)
         loadingConfig = true
+        loadStartedAt = now()
         val expected = ++generation
         background.execute {
             val stored = loadConfig()
@@ -225,7 +233,8 @@ class PlaybackController(
                 lastErrorSummary = stored.cause.javaClass.simpleName
                 val delay = CONFIG_RETRY_MS[configFailures.coerceAtMost(CONFIG_RETRY_MS.lastIndex)]
                 configFailures++
-                setStatus(PlaybackStatus.Starting)
+                // Keep trying, but do not promise a recovery that may never come.
+                setStatus(if (configFailures < 5) PlaybackStatus.Starting else PlaybackStatus.NeedsSetup)
                 handler.postDelayed(::ensurePlaying, delay)
             }
             is StoredConfig.PasswordLost, StoredConfig.Missing -> setStatus(PlaybackStatus.NeedsSetup)
@@ -248,6 +257,7 @@ class PlaybackController(
         lastPosition = C.TIME_UNSET
         lastProgressAt = now()
         progressSince = C.TIME_UNSET
+        suppressedSince = C.TIME_UNSET
         // A new source always fetches the master again, with a new start point
         // and freshly signed segment addresses.
         current.setMediaSource(source, /* resetPosition = */ true)
@@ -309,30 +319,50 @@ class PlaybackController(
     private fun tick() {
         val current = player
         if (!attemptActive || current == null) {
-            if (status is PlaybackStatus.Waiting) ensurePlaying()
+            val sinceLoad = now() - loadStartedAt
+            when {
+                loadingConfig -> if (sinceLoad >= HUNG_MS) onHung()
+                status is PlaybackStatus.Waiting -> ensurePlaying()
+                // A keystore that failed at boot may have been read as "no password".
+                status == PlaybackStatus.NeedsSetup && sinceLoad >= RECHECK_MS -> ensurePlaying()
+            }
             return
         }
         val time = now()
-        val position = current.currentPosition
-        val moved = lastPosition != C.TIME_UNSET && position != lastPosition
-        if (moved && current.playbackState == Player.STATE_READY) {
+        val position = periodPosition(current)
+        val suppressed = current.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        if (!suppressed) {
+            suppressedSince = C.TIME_UNSET
+        } else if (suppressedSince == C.TIME_UNSET) {
+            suppressedSince = time
+        }
+        val patient = suppressed && time - suppressedSince < SUPPRESSED_MS
+        val moved = !suppressed && current.playbackState == Player.STATE_READY &&
+            lastPosition != C.TIME_UNSET && position > lastPosition
+        if (moved) {
             lastProgressAt = time
             if (progressSince == C.TIME_UNSET) progressSince = time
             if (time - progressSince >= STABLE_MS) schedule.onStable()
-            if (time - progressSince >= HEALTHY_MS && !reportedHealthy) {
-                reportedHealthy = true
-                onHealthy()
-            }
-        } else if (current.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-            lastProgressAt = time // Paused by the system, for example for the assistant.
-        } else if (current.playbackState != Player.STATE_READY) {
+        } else if (patient) {
+            lastProgressAt = time // Interrupted by the system, for example by the assistant.
+        } else if (time - lastProgressAt >= QUIET_MS) {
             progressSince = C.TIME_UNSET
         }
         lastPosition = position
-        // Losing audio focus for good clears playWhenReady; this device has only
-        // one job, so take playback back.
-        if (!current.playWhenReady) current.playWhenReady = true
+        // Another app took the sound and did not give it back. This device has
+        // only one job, so ask for it again; setting the flag does that.
+        if (!current.playWhenReady || (suppressed && !patient)) current.playWhenReady = true
         if (time - lastProgressAt >= STUCK_MS) fail(Failure.STUCK, null) else refreshStatus()
+    }
+
+    /**
+     * The position a viewer would call progress. The plain live position is
+     * relative to a window that moves with every playlist, even for a still image.
+     */
+    private fun periodPosition(current: ExoPlayer): Long {
+        val timeline = current.currentTimeline
+        if (timeline.isEmpty) return C.TIME_UNSET
+        return current.currentPosition - timeline.getPeriod(current.currentPeriodIndex, period).positionInWindowMs
     }
 
     private fun refreshStatus() {
@@ -344,7 +374,7 @@ class PlaybackController(
                 current.playbackState == Player.STATE_READY && stalledFor < QUIET_MS -> PlaybackStatus.Playing
                 // Short gaps need no message; long ones do.
                 stalledFor < QUIET_MS && status == PlaybackStatus.Playing -> PlaybackStatus.Playing
-                lastPosition != C.TIME_UNSET && lastPosition > 0 -> PlaybackStatus.Buffering
+                lastPosition != C.TIME_UNSET -> PlaybackStatus.Buffering
                 else -> PlaybackStatus.Connecting
             },
         )
@@ -399,7 +429,9 @@ class PlaybackController(
         private const val QUIET_MS = 4_000L
         private const val STUCK_MS = 45_000L
         private const val STABLE_MS = 60_000L
-        private const val HEALTHY_MS = 5 * 60_000L
+        private const val SUPPRESSED_MS = 30_000L
+        private const val HUNG_MS = 30_000L
+        private const val RECHECK_MS = 60_000L
         private val CONFIG_RETRY_MS = longArrayOf(1_000, 2_000, 5_000, 15_000, 30_000)
 
         /** Class names and codes only; messages can contain signed addresses. */

@@ -4,8 +4,12 @@ import android.app.Application
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.media3.common.util.Log
+import androidx.media3.common.util.UnstableApi
 import io.github.bitterorange.livelauncher.config.ConfigStore
-import io.github.bitterorange.livelauncher.config.KeystoreCipher
+import io.github.bitterorange.livelauncher.config.AesGcmCipher
+import io.github.bitterorange.livelauncher.config.AndroidKeySource
 import io.github.bitterorange.livelauncher.config.SecretCipher
 import io.github.bitterorange.livelauncher.config.ServerConfig
 import io.github.bitterorange.livelauncher.network.AuthGate
@@ -34,7 +38,14 @@ open class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        silenceMediaLogs()
         installCrashHandler()
+    }
+
+    /** Media3 logs whole exceptions, whose messages name the server. */
+    @OptIn(UnstableApi::class)
+    private fun silenceMediaLogs() {
+        if (!BuildConfig.DEBUG) Log.setLogLevel(Log.LOG_LEVEL_OFF)
     }
 
     /** Called from the setup form and from the adb provider, on any thread but main. */
@@ -51,7 +62,7 @@ open class App : Application() {
         Thread.setDefaultUncaughtExceptionHandler(CrashHandler(crashNote, BuildConfig.VERSION_NAME))
     }
 
-    protected open fun createCipher(): SecretCipher = KeystoreCipher()
+    protected open fun createCipher(): SecretCipher = AesGcmCipher(AndroidKeySource())
 
     protected open fun createExecutor(): Executor = Executors.newSingleThreadExecutor()
 
@@ -61,6 +72,5 @@ open class App : Application() {
         loadConfig = { configStore.load() },
         background = background,
         audioPreference = { state.audio },
-        onHealthy = { crashGuard.markFinished() },
     )
 }

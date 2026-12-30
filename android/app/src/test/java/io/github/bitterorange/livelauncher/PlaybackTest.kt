@@ -91,10 +91,44 @@ class PlaybackTest {
         loadConfig = { StoredConfig.Ready(ServerConfig(server.url("/hls/live.m3u8"), "viewer", password)) },
         background = Executor(Runnable::run),
         audioPreference = { null },
-        onHealthy = {},
         baseClient = baseClient,
         buildPlayer = ::fakePlayer,
     )
+
+    @Test
+    fun aStillPictureIsNotProgress() {
+        controller.start(owner)
+        waitUntil("playback") { controller.status == PlaybackStatus.Playing }
+        // Another app takes the sound for good while the live window moves on.
+        val manager = RuntimeEnvironment.getApplication().getSystemService(android.media.AudioManager::class.java)
+        val request = shadowOf(manager).lastAudioFocusRequest
+        shadowOf(manager).setNextFocusRequestResponse(android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        val listener = request.listener
+        listener.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        val interruptedAt = android.os.SystemClock.elapsedRealtime()
+        waitUntil("twenty seconds", stepMs = 200) { android.os.SystemClock.elapsedRealtime() - interruptedAt > 20_000 }
+        assertEquals("a short interruption is tolerated", PlaybackStatus.Playing, controller.status)
+        shadowOf(manager).setNextFocusRequestResponse(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        waitUntil("focus to be taken back", stepMs = 500) {
+            controller.player?.let { it.isPlaying } == true && controller.status == PlaybackStatus.Playing
+        }
+    }
+
+    @Test
+    fun aHungKeystoreIsReportedAndEndsTheProcess() {
+        var hung = 0
+        val waiting = PlaybackController(
+            context = RuntimeEnvironment.getApplication(), gate = gate, loadConfig = { StoredConfig.Missing },
+            background = Executor { }, audioPreference = { null }, onHung = { hung++ },
+        )
+        waiting.start(owner)
+        assertEquals(PlaybackStatus.Starting, waiting.status)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(29))
+        assertEquals(0, hung)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertTrue(hung > 0)
+        waiting.stop(owner)
+    }
 
     private fun fakePlayer(context: Context): ExoPlayer = ExoPlayer.Builder(
         context,
@@ -217,7 +251,7 @@ class PlaybackTest {
         // Reject the addresses the player already knows, as a new process would.
         controller.stop(owner)
         var rejected = 0
-        override = { if (it.path!!.startsWith("/hls/asset") && rejected++ == 0) MockResponse().setResponseCode(403) else null }
+        override = { if (it.path!!.startsWith("/hls/asset") && masterRequests() == 2 && rejected++ == 0) MockResponse().setResponseCode(403) else null }
         controller.start(owner)
         waitUntil("recovery") { rejected > 0 && controller.status == PlaybackStatus.Playing }
         assertEquals("a fresh master after the 403", 3, masterRequests())

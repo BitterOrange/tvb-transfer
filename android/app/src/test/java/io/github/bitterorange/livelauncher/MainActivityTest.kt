@@ -145,6 +145,49 @@ class MainActivityTest {
     }
 
     @Test
+    fun homeDoesNotPostponeTheSafeModeRetry() {
+        app.state.crashes.unfinishedStarts = 3
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        repeat(6) {
+            controller.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+            idle(11)
+        }
+        assertTrue(controller.get().controllerOrNull() != null)
+    }
+
+    @Test
+    fun survivingWithoutPlaybackIsNotACrash() {
+        Robolectric.buildActivity(MainActivity::class.java).setup()
+        idle(89)
+        assertEquals(1, app.state.crashes.unfinishedStarts)
+        idle(2)
+        assertEquals(0, app.state.crashes.unfinishedStarts)
+    }
+
+    @Test
+    fun aPageLeftOpenIsGoneAfterStandby() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        controller.get().openHidden()
+        controller.pause().stop()
+        idle(30)
+        controller.restart().start().resume()
+        assertTrue("a short visit to the settings", controller.get().panelVisible())
+        controller.pause().stop()
+        idle(3600)
+        controller.restart().start().resume()
+        assertFalse(controller.get().panelVisible())
+    }
+
+    @Test
+    fun recreationKeepsTheNewActivity() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val old = controller.get()
+        controller.recreate()
+        assertFalse(old.isFinishing)
+        assertFalse(controller.get().isFinishing)
+    }
+
+    @Test
     fun leavingInGoodOrderIsNotAFailedStart() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         assertEquals(1, app.state.crashes.unfinishedStarts)

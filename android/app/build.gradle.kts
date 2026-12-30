@@ -1,3 +1,5 @@
+import com.android.build.api.variant.HostTestBuilder
+
 plugins {
     alias(libs.plugins.android.application)
 }
@@ -67,6 +69,13 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = false
+    }
+}
+
+// Only the release manifest declares HOME, so its tests have to run as well.
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) {
+        it.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
     }
 }
 

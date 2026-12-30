@@ -22,6 +22,7 @@ import androidx.media3.ui.PlayerView
 import io.github.bitterorange.livelauncher.player.Failure
 import io.github.bitterorange.livelauncher.player.PlaybackController
 import io.github.bitterorange.livelauncher.player.PlaybackStatus
+import io.github.bitterorange.livelauncher.recovery.CrashGuard
 import io.github.bitterorange.livelauncher.ui.HiddenSequence
 import io.github.bitterorange.livelauncher.ui.MaintenancePanel
 import java.lang.ref.WeakReference
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
     }
     private val idleClose = Runnable { closeMaintenance() }
     private val leaveSafeMode = Runnable { beginPlayback() }
+    private val survived = Runnable { app.crashGuard.markFinished() }
 
     private val clockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -66,7 +68,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Pressing HOME after an ordinary start (adb, app list) makes Android
         // create a second instance in a HOME task. Only the newest one stays.
-        newest?.get()?.takeIf { it !== this }?.finishAndRemoveTask()
+        newest?.get()?.takeIf { it !== this && !it.isDestroyed }?.finishAndRemoveTask()
         newest = WeakReference(this)
 
         setContentView(R.layout.activity_main)
@@ -90,7 +92,11 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         started = true
         registerReceiver(clockReceiver, IntentFilter(Intent.ACTION_TIME_CHANGED), RECEIVER_NOT_EXPORTED)
-        if (maintenance.isOpen) onMaintenanceActivity()
+        if (maintenance.isOpen) {
+            // Time in standby counts, so a page left open does not greet the viewer.
+            val left = maintenance.idleLimitMs - (SystemClock.elapsedRealtime() - lastMaintenanceUse)
+            if (left <= 0) maintenance.close() else handler.postDelayed(idleClose, left)
+        }
         if (app.crashGuard.safeMode) {
             showMessage(getString(R.string.status_safe_mode), getString(R.string.status_no_action))
             if (!maintenance.isOpen) handler.postDelayed(leaveSafeMode, app.crashGuard.safeModeDelayMs)
@@ -115,6 +121,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        // A recreated activity shares its task with this one, which it must not finish.
+        if (newest?.get() === this) newest = null
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // HOME was pressed. Playback that is running stays untouched.
@@ -131,12 +143,14 @@ class MainActivity : ComponentActivity() {
 
     fun closeMaintenance() {
         handler.removeCallbacks(idleClose)
+        val wasOpen = maintenance.isOpen
         maintenance.close()
         if (started) {
             val current = controller
             if (current != null) {
                 current.ensurePlaying()
-            } else if (app.crashGuard.safeMode) {
+            } else if (wasOpen && app.crashGuard.safeMode) {
+                // Only after a page: pressing HOME must not postpone the retry.
                 handler.removeCallbacks(leaveSafeMode)
                 handler.postDelayed(leaveSafeMode, app.crashGuard.safeModeDelayMs)
             }
@@ -146,6 +160,7 @@ class MainActivity : ComponentActivity() {
 
     /** Restarts the idle timer of the maintenance pages. */
     fun onMaintenanceActivity() {
+        lastMaintenanceUse = SystemClock.elapsedRealtime()
         handler.removeCallbacks(idleClose)
         if (started) handler.postDelayed(idleClose, maintenance.idleLimitMs)
     }
@@ -175,6 +190,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var ignoredDownTime = -1L
+    private var lastMaintenanceUse = 0L
 
     private fun cancelHold() {
         if (!holdPending) return
@@ -184,6 +200,8 @@ class MainActivity : ComponentActivity() {
 
     private fun beginPlayback() {
         app.crashGuard.markStarting()
+        handler.removeCallbacks(survived)
+        handler.postDelayed(survived, CrashGuard.SURVIVAL_MS)
         val current = controller ?: app.controller.also { controller = it }
         if (playerView == null) {
             playerView = PlayerView(this).apply {
@@ -210,10 +228,20 @@ class MainActivity : ComponentActivity() {
             PlaybackStatus.NeedsSetup -> showMessage(getString(R.string.status_needs_setup), "")
             is PlaybackStatus.Waiting -> showMessage(
                 getString(describe(status)),
-                getString(R.string.status_retry_in, status.seconds) + "\n" + getString(R.string.status_no_action),
+                // Do not tell the viewer to wait for something a person has to fix.
+                listOfNotNull(
+                    getString(R.string.status_retry_in, status.seconds),
+                    getString(R.string.status_no_action).takeUnless { needsPerson(status) },
+                ).joinToString("\n"),
             )
         }
         updateKeepScreenOn()
+    }
+
+    private fun needsPerson(status: PlaybackStatus.Waiting): Boolean = when (status.failure) {
+        Failure.UNAUTHORIZED, Failure.TLS -> true
+        Failure.CLOCK -> status.failingForMs > CLOCK_PATIENCE_MS
+        else -> false
     }
 
     private fun describe(status: PlaybackStatus.Waiting): Int = when (status.failure) {
@@ -222,7 +250,7 @@ class MainActivity : ComponentActivity() {
         Failure.UNAUTHORIZED -> R.string.failure_account
         Failure.RATE_LIMITED -> R.string.failure_busy
         Failure.CLOCK ->
-            if (status.failingForMs > CLOCK_PATIENCE_MS) R.string.failure_clock_long else R.string.failure_clock
+            if (needsPerson(status)) R.string.failure_clock_long else R.string.failure_clock
         Failure.TLS -> R.string.failure_tls
         Failure.STALE_ASSET, Failure.BEHIND_LIVE, Failure.STUCK, Failure.DECODER, Failure.OTHER ->
             R.string.failure_stalled
