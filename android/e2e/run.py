@@ -298,7 +298,10 @@ def system_settings():
 
 
 def maintenance_visible():
-    return bool(re.search(r"\{\S+ V\S* \S+ \S+ #\S+ app:id/maintenance\}", sh(f"dumpsys activity {APP}/.MainActivity")))
+    # Reading the screen with uiautomator adds an "aid=..." behind the name.
+    lines = re.findall(r".*app:id/maintenance[ }].*", sh(f"dumpsys activity {APP}/.MainActivity"))
+    log(f"panel: {[line.strip() for line in lines]}")
+    return any(re.search(r"\{\S+ V", line) for line in lines)
 
 
 def open_maintenance():
