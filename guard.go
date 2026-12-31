@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -47,14 +49,17 @@ type clientGuard struct {
 	open    map[string]int
 	total   int
 	pending *list.List // connections without a login, oldest first
-	counts  [guardEvents]uint64
+	// Without authentication nothing tells viewers from idle connections, so
+	// none are given up.
+	expectLogins bool
+	counts       [guardEvents]uint64
 	// Since the last report.
 	reported [guardEvents]uint64
 	sources  map[string]int
 }
 
 func newClientGuard() *clientGuard {
-	return &clientGuard{trusted: make(map[string]time.Time), open: make(map[string]int), pending: list.New(), sources: make(map[string]int)}
+	return &clientGuard{trusted: make(map[string]time.Time), open: make(map[string]int), pending: list.New(), expectLogins: true, sources: make(map[string]int)}
 }
 
 // clientKey groups an IPv6 /64, which is a single subscriber: otherwise one
@@ -195,28 +200,43 @@ func (g *clientGuard) admit(c *guardConn, now time.Time) (evicted *guardConn, ok
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	perIP, total := guardConnectionsPerIP, guardMaxConnections
-	if localClient(c.key) {
+	local := localClient(c.key)
+	c.trusted = local || g.trustedLocked(c.key, now)
+	if local {
 		// A router may present every internet client as its own address.
-		perIP, total = guardConnectionsLocal, total+guardTrustedHeadroom
-	} else if g.trustedLocked(c.key, now) {
+		perIP = guardConnectionsLocal
+	}
+	if c.trusted {
 		total += guardTrustedHeadroom
 	}
 	crowded := g.open[c.key] >= perIP
 	if crowded || g.total >= total {
 		for item := g.pending.Front(); item != nil; item = item.Next() {
-			if candidate := item.Value.(*guardConn); !crowded || candidate.key == c.key {
+			candidate := item.Value.(*guardConn)
+			if crowded && candidate.key != c.key {
+				continue
+			}
+			// Strangers never displace a trusted viewer who is logging in.
+			if crowded || !candidate.trusted {
 				evicted = candidate
 				break
+			}
+			if c.trusted && evicted == nil {
+				evicted = candidate
 			}
 		}
 		if evicted == nil {
 			return nil, false
 		}
+		evicted.evicted.Store(true)
 		g.releaseLocked(evicted)
 	}
 	g.open[c.key]++
 	g.total++
-	c.counted, c.pending = true, g.pending.PushBack(c)
+	c.counted = true
+	if g.expectLogins {
+		c.pending = g.pending.PushBack(c)
+	}
 	return evicted, true
 }
 
@@ -273,8 +293,11 @@ type guardConn struct {
 	net.Conn
 	guard *clientGuard
 	key   string
+	// Set when given up to make room.
+	evicted atomic.Bool
 	// Guarded by guard.mu.
 	counted bool
+	trusted bool
 	pending *list.Element // nil once logged in
 }
 
@@ -298,6 +321,16 @@ func (l *guardListener) Accept() (net.Conn, error) {
 	}
 }
 
+var errEvicted = errors.New("connection given up to make room")
+
+func (c *guardConn) Read(buffer []byte) (int, error) {
+	n, err := c.Conn.Read(buffer)
+	if err != nil && c.evicted.Load() {
+		err = errEvicted
+	}
+	return n, err
+}
+
 func (c *guardConn) Close() error {
 	err := c.Conn.Close()
 	c.guard.mu.Lock()
@@ -314,8 +347,10 @@ func (w guardErrorWriter) Write(line []byte) (int, error) {
 	const prefix = "http: TLS handshake error from "
 	text := strings.TrimSpace(string(line))
 	if rest, found := strings.CutPrefix(text, prefix); found {
-		remote, _, _ := strings.Cut(rest, ": ")
-		w.guard.note(guardTLSFailure, clientKey(remote))
+		// Evicted connections are already counted as refused.
+		if remote, _, _ := strings.Cut(rest, ": "); !strings.HasSuffix(rest, errEvicted.Error()) {
+			w.guard.note(guardTLSFailure, clientKey(remote))
+		}
 	} else {
 		log.Print(text)
 	}

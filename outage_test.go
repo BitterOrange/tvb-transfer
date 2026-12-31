@@ -224,3 +224,18 @@ func TestPlaylistFailuresReachThePlayerSooner(t *testing.T) {
 		t.Fatalf("err=%v after %s", err, time.Since(start))
 	}
 }
+
+func TestHungProxyFailsPlaylistsWithoutRepeatedWaiting(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer origin.Close()
+	f := newFetcher(context.Background(), origin.Client(), 30*time.Second, 2, 1, 1024)
+	f.headerTimeout, f.playlistWindow, f.retryWindow = 300*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
+	f.get(context.Background(), fetcherTestURL(t, origin.URL+"/live.m3u8"), true)
+	if got := f.requests.Load(); got != 1 {
+		t.Fatalf("playlist requests = %d, want 1", got)
+	}
+	f.get(context.Background(), fetcherTestURL(t, origin.URL+"/a.ts"), false)
+	if got := f.requests.Load(); got != 4 {
+		t.Fatalf("segment requests = %d, want the configured two retries", got-1)
+	}
+}

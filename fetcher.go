@@ -191,13 +191,18 @@ func (f *fetcher) fill(key string, u *url.URL, playlist bool, pending *flight) {
 	close(pending.done)
 }
 
+// The TV app reports a playlist error after four failed loads, and its watchdog
+// fires after 45 seconds. A hung proxy should be reported before that.
+const playlistHeaderTimeout = 6 * time.Second
+
 // retryDelay doubles from 150 ms up to 2 s.
 func retryDelay(attempt int) time.Duration {
 	return min(150*time.Millisecond<<min(attempt, 6), 2*time.Second)
 }
 
 // download retries temporary failures at least f.retries times, and longer
-// while the outage is short enough for the player's buffer to hide it.
+// while the outage is short enough for the player's buffer to hide it. For
+// playlists the window is a hard limit.
 func (f *fetcher) download(ctx context.Context, u *url.URL, playlist bool) (*fetchResult, error) {
 	start, window := time.Now(), f.retryWindow
 	if playlist {
@@ -211,8 +216,8 @@ func (f *fetcher) download(ctx context.Context, u *url.URL, playlist bool) (*fet
 		delay := retryDelay(attempt)
 		var status *upstreamError
 		limited := errors.As(err, &status) && status.status == http.StatusTooManyRequests
-		patient := f.retries > 0 && !limited && time.Since(start)+delay < window
-		if attempt >= f.retries && !patient {
+		late := time.Since(start)+delay >= window
+		if (attempt >= f.retries && (f.retries == 0 || limited || late)) || (playlist && late) {
 			return nil, err
 		}
 		timer := time.NewTimer(delay)
@@ -252,7 +257,11 @@ func (f *fetcher) attempt(parent context.Context, u *url.URL, playlist bool) (_ 
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	timer := time.AfterFunc(f.headerTimeout, cancel)
+	headerTimeout := f.headerTimeout
+	if playlist {
+		headerTimeout = min(headerTimeout, playlistHeaderTimeout)
+	}
+	timer := time.AfterFunc(headerTimeout, cancel)
 	defer timer.Stop()
 	stalled := func() bool { return ctx.Err() != nil && parent.Err() == nil }
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)

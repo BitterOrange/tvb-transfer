@@ -83,6 +83,7 @@ func newAuthenticator(options authOptions) (*authenticator, error) {
 		cache: make(map[[32]byte]authCacheEntry), clients: make(map[string]*authIPBudget),
 		flights: make(map[[32]byte]*authFlight)}
 	if !options.enabled {
+		a.guard.expectLogins = false
 		return a, nil
 	}
 	if options.usersFile == "" {

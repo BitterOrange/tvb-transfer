@@ -103,6 +103,13 @@ func TestGuardConnectionLimitsEvictOldestWithoutLogin(t *testing.T) {
 	if _, evicted, ok := guardTestConnect(g, "192.168.1.50", now); !ok || evicted != nil {
 		t.Fatal("no room reserved for the local network")
 	}
+	viewer, _, _ := guardTestConnect(g, "192.168.1.51", now)
+	for i := 0; i < 2*guardMaxConnections; i++ {
+		guardTestConnect(g, fmt.Sprintf("flood-again-%d", i), now)
+	}
+	if !viewer.counted || viewer.evicted.Load() {
+		t.Fatal("strangers displaced a trusted viewer during login")
+	}
 	if g.isTrusted("203.0.113.1", now.Add(guardTrustTTL)) {
 		t.Fatal("trust never expires")
 	}
@@ -111,6 +118,20 @@ func TestGuardConnectionLimitsEvictOldestWithoutLogin(t *testing.T) {
 	}
 	if len(g.trusted) != guardMaxTrusted {
 		t.Fatal("trusted addresses grew without bound")
+	}
+}
+
+func TestGuardRefusesNewcomersWhenNobodyLogsIn(t *testing.T) {
+	a, err := newAuthenticator(authOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := guardTestConnect(a.guard, "203.0.113.1", time.Now())
+	for i := 1; i < guardConnectionsPerIP; i++ {
+		guardTestConnect(a.guard, "203.0.113.1", time.Now())
+	}
+	if _, evicted, ok := guardTestConnect(a.guard, "203.0.113.1", time.Now()); ok || evicted != nil || !first.counted {
+		t.Fatal("a connection that may be playing was given up")
 	}
 }
 
@@ -171,6 +192,10 @@ func TestIdleConnectionsCannotKeepViewersOut(t *testing.T) {
 			watch()
 			if dials != 1 {
 				t.Fatalf("the watching connection was replaced: %d dials", dials)
+			}
+			time.Sleep(100 * time.Millisecond) // Let the server log the evictions.
+			if stats := a.guard.stats(); stats["refused_connections"] == 0 || stats["tls_failures"] != 0 {
+				t.Fatalf("evictions counted wrongly: %v", stats)
 			}
 		})
 	}
