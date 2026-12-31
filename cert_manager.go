@@ -498,7 +498,17 @@ func (m *certManager) deploy() error {
 	if err := writeFileAtomic(m.keyFile, key); err != nil {
 		return err
 	}
-	return writeFileAtomic(m.certFile, chain)
+	return writeCertificate(m.certFile, chain)
+}
+
+// writeCertificate replaces a chain, which is public: programs that could
+// read the old file can read the new one.
+func writeCertificate(path string, chain []byte) error {
+	info, statErr := os.Stat(path)
+	if err := writeFileAtomic(path, chain); err != nil || statErr != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600|info.Mode().Perm()&0o044)
 }
 
 func (m *certManager) record(deployed bool, err error) {

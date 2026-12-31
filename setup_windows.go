@@ -74,9 +74,23 @@ func (windowsSetup) Check(ctx context.Context, _, exe, config string) (string, e
 	return runProgram(ctx, exe, "check", "-config", config)
 }
 
+func longPath(path string) string {
+	short, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	buffer := make([]uint16, windows.MAX_LONG_PATH)
+	length, err := windows.GetLongPathName(short, &buffer[0], uint32(len(buffer)))
+	if err != nil || int(length) >= len(buffer) {
+		return path
+	}
+	return windows.UTF16ToString(buffer[:length])
+}
+
 // OpenFirewall creates the rule or adapts the port and program. A narrower
 // remote address chosen earlier with the script is kept.
 func (windowsSetup) OpenFirewall(exe string, port int, localOnly bool) (string, error) {
+	exe = longPath(exe) // the firewall rejects short names such as RUNNER~1
 	scope := "Any"
 	if localOnly {
 		scope = "LocalSubnet"
@@ -104,7 +118,7 @@ if (Get-NetFirewallRule -Name $env:TVB_RULE -ErrorAction SilentlyContinue) {
 	if localOnly {
 		return fmt.Sprintf("Windows 防火墙已放行 TCP %d，并保留了原有的来源限制（%s）。", port, remote), nil
 	}
-	return fmt.Sprintf("Windows 防火墙已放行 TCP %d，并保留了原有的来源限制（%s）。\n要允许外网访问，请运行 .\\enable-public-access.ps1。", port, remote), nil
+	return fmt.Sprintf("Windows 防火墙已放行 TCP %d，并保留了原有的来源限制（%s）。\n要允许外网访问，请运行：Set-NetFirewallRule -Name " + firewallRule + " -RemoteAddress Any", port, remote), nil
 }
 
 func (windowsSetup) OldRenewal() func() error {

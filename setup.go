@@ -316,7 +316,13 @@ func (w *setupWizard) checkEnvironment(context.Context) error {
 	w.saved = w.values
 	if others := w.system.OtherServices(); len(others) > 0 {
 		w.say("发现可能属于旧部署的服务：%s", strings.Join(others, "、"))
-		w.say("setup 不会改动它们。如果其中有本项目的旧服务，或占用端口的 Caddy，请先另开窗口停止它。")
+		w.say("setup 不会改动它们。本项目的旧服务不再需要，请另开管理员窗口停止并禁用它；只停止的话，电脑重启后它会再次占用端口：")
+		if runtime.GOOS == "windows" {
+			w.say("  Stop-Service 服务名; Set-Service 服务名 -StartupType Disabled")
+		} else {
+			w.say("  sudo systemctl disable --now 服务名")
+		}
+		w.say("Caddy 只服务于本项目时也这样处理；还服务于其他网站时，只从 Caddyfile 删除播放域名的站点。")
 	}
 	return w.chooseAccount(directory)
 }
@@ -476,7 +482,7 @@ func (w *setupWizard) askSettings(context.Context) error {
 			break
 		}
 		if user := w.system.PortUser(number); user != "" {
-			w.say("端口 %d 正被 %s 使用。停止它之后按回车重试，或输入另一个端口。", number, user)
+			w.say("端口 %d 正被 %s 使用。停止它并禁止它自动启动，然后按回车重试，或输入另一个端口。", number, user)
 		} else {
 			w.say("端口 %d 不能使用：%v\n请处理后按回车重试，或输入另一个端口。", number, err)
 		}
@@ -659,10 +665,11 @@ func (w *setupWizard) setUpCertificate(ctx context.Context) error {
 	}
 	if w.service != nil && w.cfg.tls.serverName != strings.ToLower(strings.TrimSuffix(w.saved.TLS.ServerName, ".")) {
 		// The running service still uses the old name until step 6 succeeds.
-		for _, path := range []string{w.cfg.tls.certFile, w.cfg.tls.keyFile} {
-			if body, err := os.ReadFile(path); err == nil {
-				w.onAbort(func() { _ = writeFileAtomic(path, body) })
-			}
+		if key, err := os.ReadFile(w.cfg.tls.keyFile); err == nil {
+			w.onAbort(func() { _ = writeFileAtomic(w.cfg.tls.keyFile, key) })
+		}
+		if chain, err := os.ReadFile(w.cfg.tls.certFile); err == nil {
+			w.onAbort(func() { _ = writeCertificate(w.cfg.tls.certFile, chain) })
 		}
 	}
 	for options := (certOptions{}); ; {

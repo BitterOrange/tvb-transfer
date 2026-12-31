@@ -70,7 +70,11 @@ func keepOwner(from, to string) error {
 		return err
 	}
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		if err := os.Chown(to, int(stat.Uid), int(stat.Gid)); err != nil {
+		err := os.Chown(to, int(stat.Uid), int(stat.Gid))
+		if errors.Is(err, os.ErrPermission) {
+			return nil // the generated unit has no CAP_CHOWN; the file stays private
+		}
+		if err != nil {
 			return err
 		}
 	}

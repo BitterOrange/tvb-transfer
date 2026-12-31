@@ -214,7 +214,7 @@ Linux 用 `sudo install -o tvb -g tvb -m 0755 新版目录/tvb-transfer ./tvb-tr
 
 1. 用 `Get-Service | Where-Object DisplayName -like '*tvb*'` 找到旧服务，`Stop-Service <旧服务名>`，再用封装工具自带的卸载命令或 `sc.exe delete <旧服务名>` 删除。从这时起播放会中断，直到第 4 步完成。
 2. 从 Caddyfile 删除播放域名的站点块并 `caddy reload`；Caddy 只服务于本项目时，直接停止并删除 Caddy 服务。
-3. 在原安装目录中用新的 `tvb-transfer.exe` 替换旧程序，不要复制发布包中的 `config.json`。旧版本使用 `certs/` 或 `users.json` 的，先按上一节处理。
+3. 在原安装目录中用发布包里的 `tvb-transfer.exe` 和 `enable-public-access.ps1` 替换旧文件，不要复制发布包中的 `config.json`。旧版本使用 `certs/` 或 `users.json` 的，先按上一节处理。
 4. 运行 `.\tvb-transfer.exe setup`。原来公网端口转发到 Caddy 的端口时，把“本机端口”填成那个端口，就不用改路由器。
 
 **手动迁移**，按顺序操作（管理员 PowerShell）：

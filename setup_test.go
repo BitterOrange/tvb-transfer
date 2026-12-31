@@ -576,6 +576,9 @@ func TestServiceSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" && !strings.Contains(rig.output.String(), "Windows 防火墙已放行") {
+		t.Error("the firewall was not opened")
+	}
 	service, err := findInstalledService(rig.name)
 	if err != nil || service == nil || !service.running {
 		t.Fatalf("%+v %v", service, err)

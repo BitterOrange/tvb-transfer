@@ -16,6 +16,16 @@ func TestRootReplacesFilesWithoutChangingOwner(t *testing.T) {
 	}
 	directory := t.TempDir()
 	users, key := filepath.Join(directory, "users.json"), filepath.Join(directory, "key.pem")
+	chain := filepath.Join(directory, "chain.pem")
+	if err := os.WriteFile(chain, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCertificate(chain, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(chain); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("chain: %v %v", info, err)
+	}
 	writeAccountFixture(t, users, authUser{Username: "viewer", PasswordHash: accountTestHash(t)})
 	if err := os.WriteFile(key, []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
