@@ -209,6 +209,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 - **停用一个包不够**：据社区记录，在 Google TV Streamer 上只停用 `launcherx` 时 Home 会被 `setupwraith` 抢走，因此 README 要求依次停用 `audioproxy`、`setupwraith`、`launcherx`，恢复顺序相反。下方任务说明原文中的单条命令已被 README 的步骤取代。
 - **凭据**：`EncryptedSharedPreferences` 已废弃，改用 Android Keystore AES-GCM；通过受 `DUMP` 权限保护的 ContentProvider 从标准输入写入，不接受 Intent extras，不能读回。
 - **认证头**只发给配置的 scheme/host/port，禁止重定向；其他来源在连接前拒绝。
+- **每种分辨率使用新的解码器**：有的解码器（已见于模拟器）声称能中途换尺寸，实际把小画面画在旧画面的左上角。`VideoRenderers` 因此禁止跨分辨率复用解码器，`QualityFade` 用最后一帧盖住切换过程并淡出。模拟器测试的 `quality` 套件检查这一点。
 - **401 至少等 60 秒、429 遵守 `Retry-After`**，Home、唤醒、网络恢复和看门狗都不能绕过。改动服务端 `auth.go` 的限流或 `Retry-After` 时，需同步检查 `android/.../network/AuthGate.kt`。
 - **服务端重启后旧分片地址返回 403**（HMAC 密钥是进程随机值），客户端据此重新拉取主清单；改动 `/hls/asset` 的状态码会影响恢复。
 - **音轨**：默认播放上游标为 `DEFAULT` 的音轨（与 `sync.go` 计算起播锚点所用的一致），维护页可切换并记住。TVB 两条音轨的真实名称尚未确认，不要写死"粤语"。

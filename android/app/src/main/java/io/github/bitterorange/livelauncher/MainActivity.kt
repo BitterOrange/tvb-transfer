@@ -11,8 +11,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -25,6 +25,7 @@ import io.github.bitterorange.livelauncher.player.PlaybackStatus
 import io.github.bitterorange.livelauncher.recovery.CrashGuard
 import io.github.bitterorange.livelauncher.ui.HiddenSequence
 import io.github.bitterorange.livelauncher.ui.MaintenancePanel
+import io.github.bitterorange.livelauncher.ui.QualityFade
 import java.lang.ref.WeakReference
 
 /**
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var messageDetail: TextView
     private lateinit var maintenance: MaintenancePanel
     private var playerView: PlayerView? = null
+    private var qualityFade: QualityFade? = null
     private var controller: PlaybackController? = null
     private var started = false
     private var holdPending = false
@@ -115,6 +117,7 @@ class MainActivity : ComponentActivity() {
         controller?.let {
             it.removeListener(playbackListener)
             playerView?.player = null
+            qualityFade?.attach(null)
             // Leaving in good order is not a failed start. In safe mode nothing
             // was started, so the count stays.
             if (it.stop(this)) app.crashGuard.markFinished()
@@ -204,12 +207,14 @@ class MainActivity : ComponentActivity() {
         handler.postDelayed(survived, CrashGuard.SURVIVAL_MS)
         val current = controller ?: app.controller.also { controller = it }
         if (playerView == null) {
+            val video = findViewById<FrameLayout>(R.id.video)
             playerView = PlayerView(this).apply {
                 useController = false
                 isFocusable = false
                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                 setKeepContentOnPlayerReset(true)
-            }.also { findViewById<ViewGroup>(R.id.video).addView(it) }
+            }.also(video::addView)
+            qualityFade = QualityFade(video, { playerView?.videoSurfaceView })
         }
         current.addListener(playbackListener)
         current.start(this)
@@ -219,6 +224,7 @@ class MainActivity : ComponentActivity() {
     private fun showPlayback() {
         val current = controller ?: return
         playerView?.let { if (it.player !== current.player) it.player = current.player }
+        qualityFade?.attach(current.player)
         when (val status = current.status) {
             PlaybackStatus.Playing, PlaybackStatus.Idle -> message.visibility = View.GONE
             PlaybackStatus.Connecting -> showMessage(getString(R.string.status_connecting), "")

@@ -52,7 +52,7 @@ class PlaybackController(
     private val background: Executor,
     private val audioPreference: () -> AudioPreference?,
     private val baseClient: OkHttpClient = OkHttpClient(),
-    private val buildPlayer: (Context) -> ExoPlayer = { ExoPlayer.Builder(it).build() },
+    private val buildPlayer: (Context) -> ExoPlayer = { ExoPlayer.Builder(it, VideoRenderers(it)).build() },
     /** The keystore never answered. Only a new process gets a new connection to it. */
     private val onHung: () -> Unit = { Process.killProcess(Process.myPid()) },
 ) {

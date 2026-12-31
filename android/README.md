@@ -77,9 +77,9 @@ Windows PowerShell：
 | `App.kt` | 进程级对象，按需创建，安全模式下不碰 Keystore、网络和播放器 |
 | `config/` | 配置解析与校验、Keystore 加密存储、adb 配置入口 `ProvisionProvider` |
 | `network/` | 只向配置的服务器附加 Basic 认证；`AuthGate` 是 401/429 的统一等待闸门 |
-| `player/` | 唯一的播放器与恢复控制器、错误分类、重试间隔、音轨选择 |
+| `player/` | 唯一的播放器与恢复控制器、错误分类、重试间隔、音轨选择、每种分辨率使用新解码器的 `VideoRenderers` |
 | `recovery/` | 崩溃记录、崩溃循环检测（安全模式）、小型状态存储 |
-| `ui/` | 隐藏按键序列、维护页 |
+| `ui/` | 隐藏按键序列、维护页、切换清晰度时的淡入过渡 `QualityFade` |
 
 修改时注意：
 
