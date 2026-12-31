@@ -7,16 +7,16 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"sync"
 	"time"
 )
 
 const (
-	authCacheTTL            = time.Minute
+	// Long enough for a TV that sleeps overnight. Changed or disabled accounts
+	// are still revoked within a second by the reload.
+	authCacheTTL            = 24 * time.Hour
 	authReloadInterval      = time.Second
 	authRateWindow          = time.Minute
 	authMaxCacheEntries     = 1024
@@ -43,6 +43,13 @@ type authIPBudget struct {
 	failures, pending int
 }
 
+// authPool limits password derivations. Trusted clients have a pool of their
+// own, so strangers guessing passwords cannot keep a real viewer out.
+type authPool struct {
+	started         time.Time
+	checks, pending int
+}
+
 type authFlight struct {
 	done     chan struct{}
 	waiters  int
@@ -53,28 +60,30 @@ type authFlight struct {
 }
 
 type authenticator struct {
-	options         authOptions
-	secret          [32]byte
-	dummyHash       string
-	verify          func(string, []byte) bool
-	now             func() time.Time
-	mu              sync.Mutex
-	users           map[string]authUser
-	loadErr         error
-	lastLoad        time.Time
-	revision        uint64
-	cache           map[[32]byte]authCacheEntry
-	clients         map[string]*authIPBudget
-	flights         map[[32]byte]*authFlight
-	checksStarted   time.Time
-	checks, pending int
+	options   authOptions
+	guard     *clientGuard
+	secret    [32]byte
+	dummyHash string
+	verify    func(string, []byte) bool
+	now       func() time.Time
+	mu        sync.Mutex
+	users     map[string]authUser
+	loadErr   error
+	lastLoad  time.Time
+	revision  uint64
+	cache     map[[32]byte]authCacheEntry
+	clients   map[string]*authIPBudget
+	flights   map[[32]byte]*authFlight
+	strangers authPool
+	known     authPool
 }
 
 func newAuthenticator(options authOptions) (*authenticator, error) {
-	a := &authenticator{options: options, verify: verifyPassword, now: time.Now,
+	a := &authenticator{options: options, guard: newClientGuard(), verify: verifyPassword, now: time.Now,
 		cache: make(map[[32]byte]authCacheEntry), clients: make(map[string]*authIPBudget),
 		flights: make(map[[32]byte]*authFlight)}
 	if !options.enabled {
+		a.guard.expectLogins = false
 		return a, nil
 	}
 	if options.usersFile == "" {
@@ -160,18 +169,6 @@ func (a *authenticator) credentialKey(username, password string) [32]byte {
 	return result
 }
 
-func authenticationIP(remote string) string {
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		host = remote
-	}
-	address, err := netip.ParseAddr(host)
-	if err != nil {
-		return "invalid-remote-address"
-	}
-	return address.Unmap().String()
-}
-
 func authRetrySeconds(remaining time.Duration) int {
 	if remaining <= 0 {
 		return 1
@@ -182,7 +179,7 @@ func authRetrySeconds(remaining time.Duration) int {
 // Reserve failure-budget space before starting a derivation, so simultaneous
 // failed requests cannot race past the per-IP bound. Verified cache hits bypass
 // these gates, allowing an active HLS player to continue during bad attempts.
-func (a *authenticator) reserveClientLocked(ip string, now time.Time) (*authIPBudget, int) {
+func (a *authenticator) reserveClientLocked(ip string, trusted bool, now time.Time) (*authIPBudget, int) {
 	client := a.clients[ip]
 	if client != nil && now.Sub(client.started) >= authRateWindow && client.pending == 0 {
 		delete(a.clients, ip)
@@ -198,7 +195,9 @@ func (a *authenticator) reserveClientLocked(ip string, now time.Time) (*authIPBu
 					delete(a.clients, key)
 				}
 			}
-			if len(a.clients) >= authMaxIPEntries {
+			// The number of trusted addresses is bounded by the guard and the
+			// local network, so they may exceed a table filled by strangers.
+			if len(a.clients) >= authMaxIPEntries && !trusted {
 				return nil, 60
 			}
 		}
@@ -209,23 +208,27 @@ func (a *authenticator) reserveClientLocked(ip string, now time.Time) (*authIPBu
 	return client, 0
 }
 
-func (a *authenticator) reserveLocked(ip string, now time.Time) (*authIPBudget, int) {
-	if a.pending >= authMaxConcurrentChecks {
-		return nil, 1
+func (a *authenticator) reserveLocked(ip string, now time.Time) (*authIPBudget, *authPool, int) {
+	trusted, pool := a.guard.isTrusted(ip, now), &a.strangers
+	if trusted {
+		pool = &a.known
 	}
-	if a.checksStarted.IsZero() || now.Sub(a.checksStarted) >= authRateWindow {
-		a.checksStarted, a.checks = now, 0
+	if pool.pending >= authMaxConcurrentChecks {
+		return nil, nil, 1
 	}
-	if a.checks >= authMaxChecksPerMinute {
-		return nil, authRetrySeconds(authRateWindow - now.Sub(a.checksStarted))
+	if pool.started.IsZero() || now.Sub(pool.started) >= authRateWindow {
+		pool.started, pool.checks = now, 0
 	}
-	client, retry := a.reserveClientLocked(ip, now)
+	if pool.checks >= authMaxChecksPerMinute {
+		return nil, nil, authRetrySeconds(authRateWindow - now.Sub(pool.started))
+	}
+	client, retry := a.reserveClientLocked(ip, trusted, now)
 	if retry > 0 {
-		return nil, retry
+		return nil, nil, retry
 	}
-	a.pending++
-	a.checks++
-	return client, 0
+	pool.pending++
+	pool.checks++
+	return client, pool, 0
 }
 
 func (a *authenticator) cacheLocked(key [32]byte, user authUser, now time.Time) {
@@ -294,18 +297,20 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 			authFailure(w, http.StatusServiceUnavailable, 1)
 			return
 		}
+		ip := clientKey(request.RemoteAddr)
 		headers := request.Header.Values("Authorization")
 		if len(headers) != 1 || len(headers[0]) > 4096 {
+			a.guard.note(guardMissingLogin, ip)
 			authFailure(w, http.StatusUnauthorized, 0)
 			return
 		}
 		username, password, ok := request.BasicAuth()
 		if !ok || username == "" || len(username) > 64 || password == "" || len(password) > 1024 {
+			a.guard.note(guardMissingLogin, ip)
 			authFailure(w, http.StatusUnauthorized, 0)
 			return
 		}
 		key := a.credentialKey(username, password)
-		ip := authenticationIP(request.RemoteAddr)
 		a.mu.Lock()
 		user, known := a.users[username]
 		if cached, found := a.cache[key]; found {
@@ -313,6 +318,7 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 				// Idle expiry avoids simultaneous HLS connections rehashing a
 				// continuously used password every minute. File reload still
 				// revokes changed/disabled accounts within one second.
+				a.guard.loggedIn(request.Context(), ip, now)
 				cached.expires = now.Add(authCacheTTL)
 				a.cache[key] = cached
 				a.mu.Unlock()
@@ -324,15 +330,17 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 		if pending := a.flights[key]; pending != nil {
 			if pending.waiters >= authMaxFlightWaiters {
 				a.mu.Unlock()
+				a.guard.note(guardRateLimited, ip)
 				authFailure(w, http.StatusTooManyRequests, 1)
 				return
 			}
 			// One identical guess counts once per peer, including peers that
 			// join a shared check. Different guesses retain independent budgets.
 			if pending.clients[ip] == nil {
-				budget, retry := a.reserveClientLocked(ip, now)
+				budget, retry := a.reserveClientLocked(ip, a.guard.isTrusted(ip, now), now)
 				if retry > 0 {
 					a.mu.Unlock()
+					a.guard.note(guardRateLimited, ip)
 					authFailure(w, http.StatusTooManyRequests, retry)
 					return
 				}
@@ -357,21 +365,24 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 			valid := pending.valid && !unavailable && pending.revision == a.revision &&
 				exists && !current.Disabled && current.PasswordHash == pending.user.PasswordHash
 			if valid {
+				a.guard.loggedIn(request.Context(), ip, now)
 				a.cacheLocked(key, current, now)
 			}
 			a.mu.Unlock()
 			if unavailable {
 				authFailure(w, http.StatusServiceUnavailable, 1)
 			} else if !valid {
+				a.guard.note(guardWrongLogin, ip)
 				authFailure(w, http.StatusUnauthorized, 0)
 			} else {
 				next.ServeHTTP(w, request)
 			}
 			return
 		}
-		budget, retry := a.reserveLocked(ip, now)
+		budget, pool, retry := a.reserveLocked(ip, now)
 		if retry > 0 {
 			a.mu.Unlock()
+			a.guard.note(guardRateLimited, ip)
 			authFailure(w, http.StatusTooManyRequests, retry)
 			return
 		}
@@ -389,7 +400,7 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 		clear(passwordBytes)
 		valid := known && !user.Disabled && matched
 		a.mu.Lock()
-		a.pending--
+		pool.pending--
 		for _, budget := range pending.clients {
 			budget.pending--
 			if !valid {
@@ -402,6 +413,7 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 		// A concurrent reload must not reintroduce a revoked account into cache.
 		valid = valid && !unavailable && revision == a.revision
 		if valid {
+			a.guard.loggedIn(request.Context(), ip, now)
 			a.cacheLocked(key, user, now)
 		}
 		pending.valid = valid
@@ -413,6 +425,7 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 			return
 		}
 		if !valid {
+			a.guard.note(guardWrongLogin, ip)
 			authFailure(w, http.StatusUnauthorized, 0)
 			return
 		}

@@ -61,28 +61,37 @@ type flight struct {
 }
 
 type fetcher struct {
-	client     *http.Client
-	timeout    time.Duration
-	retries    int
-	maxBytes   int64
-	capacity   int64
-	ctx        context.Context
-	slots      chan struct{}
-	mu         sync.Mutex
-	cache      map[string]*list.Element
-	lru        *list.List
-	used       int64
-	flights    map[string]*flight
-	requests   atomic.Uint64
-	hits       atomic.Uint64
-	errors     atomic.Uint64
-	retryCount atomic.Uint64
-	bytes      atomic.Uint64
-	elapsedMS  atomic.Uint64
+	client   *http.Client
+	timeout  time.Duration
+	retries  int
+	maxBytes int64
+	// Limits for a temporary outage, response headers and gaps in a body.
+	retryWindow, playlistWindow, headerTimeout, stallTimeout time.Duration
+	capacity                                                 int64
+	ctx                                                      context.Context
+	slots                                                    chan struct{}
+	mu                                                       sync.Mutex
+	cache                                                    map[string]*list.Element
+	lru                                                      *list.List
+	used                                                     int64
+	flights                                                  map[string]*flight
+	requests                                                 atomic.Uint64
+	hits                                                     atomic.Uint64
+	errors                                                   atomic.Uint64
+	retryCount                                               atomic.Uint64
+	bytes                                                    atomic.Uint64
+	elapsedMS                                                atomic.Uint64
+	// Guarded by mu.
+	lastSuccess, lastErrorAt time.Time
+	lastError                string
 }
 
 func newFetcher(ctx context.Context, client *http.Client, timeout time.Duration, retries, concurrency int, capacity int64) *fetcher {
 	return &fetcher{client: client, timeout: timeout, retries: retries, maxBytes: 32 << 20,
+		// Players retry playlists themselves; retrying long here as well would
+		// only delay their error message.
+		retryWindow: min(12*time.Second, timeout*2/5), playlistWindow: min(4*time.Second, timeout*2/5),
+		headerTimeout: 10 * time.Second, stallTimeout: 5 * time.Second,
 		capacity: capacity, ctx: ctx, slots: make(chan struct{}, concurrency),
 		cache: make(map[string]*list.Element), lru: list.New(), flights: make(map[string]*flight)}
 }
@@ -150,18 +159,15 @@ func (f *fetcher) invalidate(u *url.URL, playlist bool) {
 func (f *fetcher) fill(key string, u *url.URL, playlist bool, pending *flight) {
 	ctx, cancel := context.WithTimeout(f.ctx, f.timeout)
 	defer cancel()
-	select {
-	case f.slots <- struct{}{}:
-		pending.value, pending.err = f.download(ctx, u, playlist)
-		<-f.slots
-	case <-ctx.Done():
-		pending.err = ctx.Err()
-	}
-	if pending.err != nil {
-		f.errors.Add(1)
-	}
+	pending.value, pending.err = f.download(ctx, u, playlist)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if pending.err != nil {
+		f.errors.Add(1)
+		f.lastErrorAt, f.lastError = time.Now(), pending.err.Error()
+	} else {
+		f.lastSuccess = pending.value.loaded
+	}
 	if pending.err == nil && int64(len(pending.value.body)) <= f.capacity {
 		ttl := 90 * time.Second
 		if playlist {
@@ -185,60 +191,126 @@ func (f *fetcher) fill(key string, u *url.URL, playlist bool, pending *flight) {
 	close(pending.done)
 }
 
+// The TV app reports a playlist error after four failed loads, and its watchdog
+// fires after 45 seconds. A hung proxy should be reported before that.
+const playlistHeaderTimeout = 6 * time.Second
+
+// retryDelay doubles from 150 ms up to 2 s.
+func retryDelay(attempt int) time.Duration {
+	return min(150*time.Millisecond<<min(attempt, 6), 2*time.Second)
+}
+
+// download retries temporary failures at least f.retries times, and longer
+// while the outage is short enough for the player's buffer to hide it. For
+// playlists the window is a hard limit.
 func (f *fetcher) download(ctx context.Context, u *url.URL, playlist bool) (*fetchResult, error) {
-	var last error
-	for attempt := 0; attempt <= f.retries; attempt++ {
-		if attempt > 0 {
-			f.retryCount.Add(1)
-			timer := time.NewTimer(time.Duration(150*(1<<uint(attempt-1))) * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return nil, ctx.Err()
-			case <-timer.C:
-			}
-		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-		if err != nil {
-			return nil, errors.New("cannot construct upstream request")
-		}
-		applyUpstreamHeaders(request)
-		start := time.Now()
-		f.requests.Add(1)
-		response, err := f.client.Do(request)
-		if err != nil {
-			last = upstreamConnectionError(err)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			continue
-		}
-		if response.StatusCode != http.StatusOK {
-			response.Body.Close()
-			last = &upstreamError{status: response.StatusCode}
-			if response.StatusCode != 408 && response.StatusCode != 429 && response.StatusCode < 500 {
-				return nil, last
-			}
-			continue
-		}
-		limit := f.maxBytes
-		if playlist {
-			limit = 2 << 20
-		}
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, limit+1))
-		response.Body.Close()
-		f.elapsedMS.Add(uint64(time.Since(start).Milliseconds()))
-		if int64(len(body)) > limit {
-			return nil, errors.New("upstream object exceeds configured size limit")
-		}
-		if readErr != nil {
-			last = errors.New("upstream returned an incomplete object")
-			continue
-		}
-		f.bytes.Add(uint64(len(body)))
-		return &fetchResult{body: body, contentType: response.Header.Get("Content-Type"), finalURL: response.Request.URL, loaded: time.Now()}, nil
+	start, window := time.Now(), f.retryWindow
+	if playlist {
+		window = f.playlistWindow
 	}
-	return nil, last
+	for attempt := 0; ; attempt++ {
+		result, temporary, err := f.attempt(ctx, u, playlist)
+		if err == nil || !temporary || ctx.Err() != nil {
+			return result, err
+		}
+		delay := retryDelay(attempt)
+		var status *upstreamError
+		limited := errors.As(err, &status) && status.status == http.StatusTooManyRequests
+		late := time.Since(start)+delay >= window
+		if (attempt >= f.retries && (f.retries == 0 || limited || late)) || (playlist && late) {
+			return nil, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, err
+		case <-timer.C:
+		}
+		f.retryCount.Add(1)
+	}
+}
+
+// progressReader postpones the stall timer whenever data arrives.
+type progressReader struct {
+	io.Reader
+	timer *time.Timer
+	stall time.Duration
+}
+
+func (r *progressReader) Read(buffer []byte) (int, error) {
+	n, err := r.Reader.Read(buffer)
+	if n > 0 {
+		r.timer.Reset(r.stall)
+	}
+	return n, err
+}
+
+// attempt makes one request. It holds a download slot only while the request
+// runs, so objects waiting for their next retry do not block the others.
+func (f *fetcher) attempt(parent context.Context, u *url.URL, playlist bool) (_ *fetchResult, temporary bool, _ error) {
+	select {
+	case f.slots <- struct{}{}:
+		defer func() { <-f.slots }()
+	case <-parent.Done():
+		return nil, false, parent.Err()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	headerTimeout := f.headerTimeout
+	if playlist {
+		headerTimeout = min(headerTimeout, playlistHeaderTimeout)
+	}
+	timer := time.AfterFunc(headerTimeout, cancel)
+	defer timer.Stop()
+	stalled := func() bool { return ctx.Err() != nil && parent.Err() == nil }
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, false, errors.New("cannot construct upstream request")
+	}
+	applyUpstreamHeaders(request)
+	start := time.Now()
+	f.requests.Add(1)
+	response, err := f.client.Do(request)
+	if err != nil {
+		if parent.Err() != nil {
+			return nil, false, parent.Err()
+		}
+		if stalled() {
+			return nil, true, errors.New("upstream did not answer in time")
+		}
+		return nil, true, upstreamConnectionError(err)
+	}
+	defer response.Body.Close()
+	if status := response.StatusCode; status != http.StatusOK {
+		return nil, status == 408 || status == 429 || status >= 500, &upstreamError{status: status}
+	}
+	limit := f.maxBytes
+	if playlist {
+		limit = 2 << 20
+	}
+	timer.Reset(f.stallTimeout)
+	body, readErr := io.ReadAll(&progressReader{io.LimitReader(response.Body, limit+1), timer, f.stallTimeout})
+	f.elapsedMS.Add(uint64(time.Since(start).Milliseconds()))
+	if int64(len(body)) > limit {
+		return nil, false, errors.New("upstream object exceeds configured size limit")
+	}
+	if readErr != nil {
+		if stalled() {
+			return nil, true, errors.New("upstream stopped sending data")
+		}
+		return nil, true, errors.New("upstream returned an incomplete object")
+	}
+	f.bytes.Add(uint64(len(body)))
+	return &fetchResult{body: body, contentType: response.Header.Get("Content-Type"), finalURL: response.Request.URL, loaded: time.Now()}, false, nil
+}
+
+// statsTime is empty for events that have not happened yet.
+func statsTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 func (f *fetcher) stats() map[string]any {
@@ -246,5 +318,6 @@ func (f *fetcher) stats() map[string]any {
 	defer f.mu.Unlock()
 	return map[string]any{"upstream_requests": f.requests.Load(), "cache_hits": f.hits.Load(),
 		"fetch_errors": f.errors.Load(), "retries": f.retryCount.Load(), "downloaded_bytes": f.bytes.Load(),
-		"download_time_ms": f.elapsedMS.Load(), "cache_bytes": f.used, "cache_entries": f.lru.Len(), "in_flight": len(f.flights)}
+		"download_time_ms": f.elapsedMS.Load(), "cache_bytes": f.used, "cache_entries": f.lru.Len(), "in_flight": len(f.flights),
+		"last_success": statsTime(f.lastSuccess), "last_error_at": statsTime(f.lastErrorAt), "last_error": f.lastError}
 }

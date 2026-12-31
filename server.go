@@ -25,6 +25,7 @@ type relay struct {
 	ctx             context.Context
 	resolver        *SourceResolver
 	fetch           *fetcher
+	guard           *clientGuard // nil without the public listener
 	cfg             config
 	secret          [32]byte
 	prefetchQueue   chan *url.URL
@@ -72,7 +73,7 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	case localPath == "/stats":
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(r.fetch.stats())
+		json.NewEncoder(w).Encode(r.stats())
 	case localPath == "/live.m3u8" || strings.HasPrefix(localPath, "/playlist/"):
 		indices, err := playlistIndices(localPath)
 		if err != nil {
@@ -136,8 +137,20 @@ func hlsEntryRedirect(next http.Handler) http.Handler {
 	})
 }
 
+func (r *relay) stats() map[string]any {
+	result := r.fetch.stats()
+	result["source"] = r.resolver.stats()
+	if r.guard != nil {
+		result["rejected_clients"] = r.guard.stats()
+	}
+	return result
+}
+
 func (r *relay) fail(w http.ResponseWriter, err error) {
-	log.Printf("relay request failed: %v", err)
+	// A player that left is not a failure.
+	if !errors.Is(err, context.Canceled) {
+		log.Printf("relay request failed: %v", err)
+	}
 	http.Error(w, "upstream unavailable: "+err.Error(), http.StatusBadGateway)
 }
 

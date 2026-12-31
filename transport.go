@@ -2,9 +2,32 @@ package main
 
 import (
 	"crypto/tls"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 )
+
+// newUpstreamTransport sets no MaxConnsPerHost: net/http keeps waiting up to a
+// minute for a proxy that hangs in CONNECT, even after the request was given
+// up, and such connections would block every retry. The fetcher's download
+// slots already limit concurrency.
+func newUpstreamTransport(proxyURL *url.URL) *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyURL(proxyURL),
+		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   8 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		// Notice a dead proxy connection; otherwise retries would reuse it.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 5 * time.Second, PingTimeout: 5 * time.Second},
+	}
+}
 
 // TVB's current key endpoint has a TLS 1.2 backend that only accepts the
 // static-RSA AES128-CBC suite. Keep that compatibility exception confined to
