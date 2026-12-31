@@ -28,3 +28,5 @@ func (c unsupportedServiceController) Start(serviceOptions) error     { return c
 func (c unsupportedServiceController) Stop(serviceOptions) error      { return c.err() }
 func (c unsupportedServiceController) Restart(serviceOptions) error   { return c.err() }
 func (c unsupportedServiceController) Status(serviceOptions) error    { return c.err() }
+
+func findInstalledService(string) (*installedService, error) { return nil, nil }

@@ -61,9 +61,11 @@ jobs:
     name: Checks
     needs: version
     uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
 
-  app:
-    name: TV App · Sign
+  sign:
+    name: Release · Sign
     needs: [version, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -75,7 +77,7 @@ jobs:
       - uses: ./.github/actions/setup-android
         with:
           cache: "" # Nothing written by another run gets near the signing key.
-      - name: Build and sign
+      - name: Build and sign the TV app
         working-directory: android
         env:
           KEYSTORE_BASE64: ${{ secrets.LIVE_LAUNCHER_KEYSTORE_BASE64 }}
@@ -101,16 +103,41 @@ jobs:
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk live-launcher.apk
           .github/scripts/check-apk.sh live-launcher.apk "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server
+          path: server
+      # "tvb-transfer update" installs only what this list and signature cover.
+      - name: Sign the checksums
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LIVE_LAUNCHER_KEYSTORE_BASE64 }}
+          LIVE_LAUNCHER_KEYSTORE: ${{ runner.temp }}/release.jks
+          LIVE_LAUNCHER_KEYSTORE_PASSWORD: ${{ secrets.LIVE_LAUNCHER_KEYSTORE_PASSWORD }}
+          LIVE_LAUNCHER_KEY_ALIAS: ${{ secrets.LIVE_LAUNCHER_KEY_ALIAS }}
+          LIVE_LAUNCHER_KEY_PASSWORD: ${{ secrets.LIVE_LAUNCHER_KEY_PASSWORD }}
+        run: |
+          mkdir signed
+          cp live-launcher.apk server/tvb-transfer-linux-amd64.tar.gz server/tvb-transfer-linux-arm64.tar.gz \
+            server/tvb-transfer-windows-amd64.zip signed/
+          (cd signed && sha256sum -- * > ../SHA256SUMS.txt)
+          mv SHA256SUMS.txt signed/
+          cat signed/SHA256SUMS.txt
+          trap 'rm -f "$LIVE_LAUNCHER_KEYSTORE"' EXIT
+          (umask 077; base64 --decode <<< "$KEYSTORE_BASE64" > "$LIVE_LAUNCHER_KEYSTORE")
+          unset KEYSTORE_BASE64
+          java .github/scripts/SignFile.java signed/SHA256SUMS.txt
+          # Installed programs trust only this key.
+          openssl dgst -sha256 -verify release-key.pub -signature signed/SHA256SUMS.txt.sig signed/SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: app
-          path: live-launcher.apk
+          name: signed
+          path: signed
           if-no-files-found: error
           retention-days: 14
 
   publish:
     name: Release · Publish
-    needs: [version, app]
+    needs: [version, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -118,8 +145,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: signed
           path: assets
-          merge-multiple: true
       - name: Create the release
         working-directory: assets
         env:
@@ -129,8 +156,7 @@ jobs:
         run: |
           files=(live-launcher.apk tvb-transfer-linux-amd64.tar.gz
             tvb-transfer-linux-arm64.tar.gz tvb-transfer-windows-amd64.zip)
-          sha256sum "${files[@]}" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
           # Re-running this job later does not repeat the first check.
           newest=$({ gh release list --limit 100 --json tagName --jq '.[].tagName'; echo "$TAG"; } |
             grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
@@ -139,4 +165,4 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" \
-            --generate-notes "${files[@]}" SHA256SUMS.txt
+            --generate-notes "${files[@]}" SHA256SUMS.txt SHA256SUMS.txt.sig

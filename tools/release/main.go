@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"debug/elf"
 	"debug/pe"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -40,14 +42,21 @@ var linuxDeployFiles = []string{"deploy/systemd/tvb-transfer-renew.service", "de
 func main() {
 	goExecutable := flag.String("go", "go", "Go executable used for cross-compilation")
 	root := flag.String("root", ".", "project directory")
+	version := flag.String("version", "", "version to embed, such as 1.2.3; empty for a development build")
 	flag.Parse()
-	if err := build(*root, *goExecutable); err != nil {
+	if *version != "" && !versionPattern.MatchString(*version) {
+		fmt.Fprintln(os.Stderr, "release: -version must look like 1.2.3")
+		os.Exit(1)
+	}
+	if err := build(*root, *goExecutable, *version); err != nil {
 		fmt.Fprintln(os.Stderr, "release:", err)
 		os.Exit(1)
 	}
 }
 
-func build(root, goExecutable string) error {
+var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){2}$`)
+
+func build(root, goExecutable, version string) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
@@ -66,6 +75,14 @@ func build(root, goExecutable string) error {
 	if err != nil {
 		return err
 	}
+	notices, err := os.ReadFile(filepath.Join(root, "THIRD_PARTY_NOTICES.txt"))
+	if err != nil {
+		return err
+	}
+	linkerFlags := "-s -w"
+	if version != "" {
+		linkerFlags += " -X main.version=" + version
+	}
 	var checksumPaths []string
 	for _, platform := range []target{{"windows", "amd64"}, {"linux", "amd64"}, {"linux", "arm64"}} {
 		name := platform.os + "-" + platform.arch
@@ -79,7 +96,7 @@ func build(root, goExecutable string) error {
 		}
 		binaryPath := filepath.Join(directory, binaryName)
 		fmt.Printf("Building %s (CGO_ENABLED=0)...\n", name)
-		command := exec.Command(goExecutable, "build", "-trimpath", "-ldflags=-s -w", "-o", binaryPath, ".")
+		command := exec.Command(goExecutable, "build", "-trimpath", "-ldflags="+linkerFlags, "-o", binaryPath, ".")
 		command.Dir = root
 		command.Env = buildEnvironment(os.Environ(), platform)
 		command.Stdout, command.Stderr = os.Stdout, os.Stderr
@@ -88,6 +105,9 @@ func build(root, goExecutable string) error {
 		}
 		if err := validateBinary(binaryPath, platform); err != nil {
 			return fmt.Errorf("validate %s: %w", name, err)
+		}
+		if err := checkNotices(binaryPath, strings.ReplaceAll(string(notices), "\r\n", "\n")); err != nil {
+			return err
 		}
 		files, err := releaseFiles(root, directory, platform)
 		if err != nil {
@@ -143,6 +163,21 @@ func buildEnvironment(original []string, platform target) []string {
 		}
 	}
 	return append(result, "GOOS="+platform.os, "GOARCH="+platform.arch, "CGO_ENABLED=0")
+}
+
+// checkNotices requires a license notice for every module in the program.
+// tools/notices regenerates the file.
+func checkNotices(file, notices string) error {
+	info, err := buildinfo.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	for _, module := range info.Deps {
+		if !strings.Contains(notices, "\n"+module.Path+" "+module.Version+"\n") {
+			return fmt.Errorf("THIRD_PARTY_NOTICES.txt does not cover %s %s; run: go run ./tools/notices", module.Path, module.Version)
+		}
+	}
+	return nil
 }
 
 func validateBinary(file string, platform target) error {
