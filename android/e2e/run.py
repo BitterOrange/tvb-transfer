@@ -465,6 +465,11 @@ class Phone:
         return state
 
 
+def to_front():
+    """Also closes the page. The HOME key leads elsewhere while the stock launcher is enabled."""
+    sh(f"am start -W -n {APP}/.MainActivity")
+
+
 def connect_wifi():
     # Without a way out the system leaves a Wi-Fi, unless it does not look.
     sh("settings put global captive_portal_mode 0")
@@ -486,7 +491,7 @@ def connect_wifi():
         while not connected():
             assert time.time() - start < 60, "no Wi-Fi"
             time.sleep(2)
-    sh("input keyevent 3")
+    to_front()
     return f"connected, playing {wait_playing(60)} s later"
 
 
@@ -525,7 +530,7 @@ def quick_visits():
     for _ in range(3):
         open_maintenance()
         x, y = texts()["设为默认桌面"]
-        sh(f"input tap {x} {y}; input keyevent 3")
+        sh(f"input tap {x} {y}; am start -n {APP}/.MainActivity")
         time.sleep(12)
     assert pid() == before, "the app was restarted"
     assert not maintenance_visible(), "still open"
@@ -559,9 +564,14 @@ def disable_by_phone():
     sh("input keyevent 3")
     wait_playing(30)
     assert pid() == before, "the app was restarted"
-    # The page ends about a minute after the return.
+    # A finished visit offers nothing more, so opening the page again starts a new one.
+    again = open_home_setup()
+    assert json.loads(again.ask())["step"] == "pair", again.ask()
+    sh("input keyevent 3")
+    wait_playing(30)
+    # The first page is gone at once, the second when the menu was closed.
     time.sleep(75)
-    assert not phone.ask(), "the page still answers"
+    assert not phone.ask() and not again.ask(), "a page still answers"
     assert "HomeSetupService" not in sh(f"dumpsys activity services {APP}"), "the service is still running"
     return "wrong code refused, stock launcher disabled, HOME plays"
 
