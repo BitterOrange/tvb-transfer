@@ -2,11 +2,11 @@
 
 Go 实现的 HTTPS/HLS 转发服务。官方接口、音视频清单、分片及密钥统一经过配置的 HTTP 代理。默认绑定 `0.0.0.0:18080`、代理 `http://127.0.0.1:7897`，支持 720p/1080p。内置默认画质为 720p；配置模板 `config.example.json` 使用 1080p。程序不编码、不解码、不转码。
 
-默认启用 **HTTPS + 独立账号密码认证**。第一次运行前必须在本机签发证书并创建账号；缺少证书或可用账号时拒绝启动，不会退回公开 HTTP。
+默认启用 **HTTPS + 登录认证**：VLC 等播放器用独立的账号密码，[电视 app](#google-tv-桌面客户端直播桌面) 用扫码绑定，没有密码。第一次运行前必须在本机签发证书并创建账号或邀请电视；缺少证书，或两种登录方式都没有时拒绝启动，不会退回公开 HTTP。
 
 ## 独立发布包
 
-正式版本在 [Releases](https://github.com/BitterOrange/tvb-transfer/releases) 页面下载，包含下列服务端压缩包、电视桌面 app `live-launcher.apk`、`SHA256SUMS.txt` 及其签名 `SHA256SUMS.txt.sig`。从源码构建时，服务端文件输出到 `dist/`：
+正式版本在 [Releases](https://github.com/BitterOrange/tvb-transfer/releases) 页面下载，包含下列服务端压缩包、`SHA256SUMS.txt` 及其签名 `SHA256SUMS.txt.sig`。电视 app 不在其中，[另行获取](#2-安装并绑定)。从源码构建时，服务端文件输出到 `dist/`：
 
 | 文件 | 平台 |
 | --- | --- |
@@ -89,13 +89,13 @@ Copy-Item config.example.json config.json   # Linux: cp config.example.json conf
 .\tvb-transfer.exe users enable viewer
 ```
 
-自定义配置路径放在子命令前，例如 `tvb-transfer.exe users -config D:\tvb-transfer\config.json add viewer`。账号文件路径相对配置文件所在目录。账号变更约在下一次请求、距上次检查满 1 秒时生效；已下载到播放器的内容不会被收回。删除、损坏账号文件或停用所有账号会阻止后续请求。
+自定义配置路径放在子命令前，例如 `tvb-transfer.exe users -config D:\tvb-transfer\config.json add viewer`。账号文件路径相对配置文件所在目录。账号变更约在下一次请求、距上次检查满 1 秒时生效；已下载到播放器的内容不会被收回。删除、损坏账号文件或停用所有账号会阻止后续的密码登录，不影响已绑定的电视。
 
-主清单、子清单、分片、密钥、`/healthz` 和 `/stats` 均需要认证；旧入口只公开固定跳转。所有新播放资源统一在 `/hls/` 目录，便于 VLC 复用登录凭据。密码只在 HTTPS 中传输，参考 [HTTP Basic 标准](https://www.rfc-editor.org/rfc/rfc7617.html)。不要将密码写进播放 URL、播放列表或命令行；播放器需支持在后续 HLS 请求中复用凭据。本项目已用真实 libVLC 3.0.24、临时受信 CA 和合成 AES-128 HLS 验证 HTTP/1.1 与 HTTP/2：一次登录后主清单、子清单、密钥和分片均成功，测试媒体实际播放结束。该测试不等同于真实 TVB 双音画直播验证。
+主清单、子清单、分片、密钥、`/healthz` 和 `/stats` 均需要认证；旧入口只公开固定跳转。邀请过电视后，另外公开绑定页面 `/bind` 和电视登录用的 `/device/`。所有新播放资源统一在 `/hls/` 目录，便于 VLC 复用登录凭据。密码只在 HTTPS 中传输，参考 [HTTP Basic 标准](https://www.rfc-editor.org/rfc/rfc7617.html)。不要将密码写进播放 URL、播放列表或命令行；播放器需支持在后续 HLS 请求中复用凭据。本项目已用真实 libVLC 3.0.24、临时受信 CA 和合成 AES-128 HLS 验证 HTTP/1.1 与 HTTP/2：一次登录后主清单、子清单、密钥和分片均成功，测试媒体实际播放结束。该测试不等同于真实 TVB 双音画直播验证。
 
 Argon2id 参数为 32 MiB、2 次迭代、1 路并行，每个账号独立随机盐。成功凭据闲置 24 小时后退出缓存（只存在内存中，服务重启即清空），持续播放或隔夜休眠后都无需重新计算密码；停用账号或改密码仍在约 1 秒内生效。每个来源 IP 每分钟最多允许 5 次失败，每分钟最多进行 30 次密码校验、最多 2 次同时校验，超过限制返回 429。**局域网和 30 天内登录成功过的 IP 使用单独的一份校验额度**，陌生人猜密码不会挤占它。IPv6 按 /64 网段合并计算。适用于少量个人观看账号；大规模公网使用需另行设计认证容量和流量防护。
 
-妥善保护 `.users.json`、`.secrets/`、`.acme/`、`.certs/`。Linux 账号文件为 `0600`；Windows 账号文件继承安装目录 ACL，应限制该目录的读取/写入权限，仅允许服务用户和管理员。发布包按明确文件列表构建，不包含账号数据库、证书、私钥或本地 `config.json`；升级时保留这些本地文件及自己的配置。
+妥善保护 `.users.json`、`.devices.json`、`.secrets/`、`.acme/`、`.certs/`。Linux 上这两个账号文件为 `0600`；Windows 上继承安装目录 ACL，应限制该目录的读取/写入权限，仅允许服务用户和管理员。发布包按明确文件列表构建，不包含账号和绑定记录、证书、私钥或本地 `config.json`；升级时保留这些本地文件及自己的配置。
 
 ## 安装为系统服务
 
@@ -122,9 +122,9 @@ Set-Location D:\tvb-transfer
 - 日志写入程序目录的 `logs\tvb-transfer.log`，单个文件约 10 MiB 后轮转为 `tvb-transfer.1.log` … `tvb-transfer.3.log`。服务无法启动时也可在“事件查看器 → Windows 日志 → 应用程序”中查看来源为 `tvb-transfer` 的事件。
 - `enable-public-access.ps1` 只放行 `config.json` 中 `listen_port` 的入站 TCP，且限定为本程序路径；`-ConfigPath` 可指定其他配置文件。
 - 服务自己续期证书（见 [CERTIFICATES.md](CERTIFICATES.md#自动续期)），约 5 秒内自动加载，无需重启。
-- 修改 `config.json` 后执行 `.\tvb-transfer.exe service restart`；增删账号、更新证书无需重启。
+- 修改 `config.json` 后执行 `.\tvb-transfer.exe service restart`；增删账号、绑定或撤销电视、更新证书无需重启。
 
-升级见[下文](#升级)。若更换安装目录，先在旧目录执行 `service uninstall`，把 `config.json`、`.users.json`、`.certs/`、`.secrets/`、`.acme/` 移到新目录，再重新执行上面的安装步骤（防火墙规则绑定程序路径，也需重新执行）。
+升级见[下文](#升级)。若更换安装目录，先在旧目录执行 `service uninstall`，把 `config.json`、`.users.json`、`.devices.json`、`.certs/`、`.secrets/`、`.acme/` 移到新目录，再重新执行上面的安装步骤（防火墙规则绑定程序路径，也需重新执行）。
 
 卸载：`.\tvb-transfer.exe service uninstall`。
 
@@ -172,7 +172,7 @@ sudo ./tvb-transfer update
 
 - `update -check` 只查看有没有新版本；`update -version 1.2.3` 安装指定版本，也可用于退回旧版本（1.2.0 之前的版本没有签名，不能这样安装）。服务名不是默认值时加 `-name`。
 - 程序**不会自动升级**。服务每天查看一次最新版本号，有新版本时写一行日志，并显示在 `/stats` 的 `update_available` 中。
-- 电视 app 不受影响，仍按[安装步骤](#2-安装并配置)升级。
+- 电视 app 不受影响，仍用 `adb install -r` 升级。从密码登录的 1.3.0 升级见[这里](#从-130-升级)。
 
 **从 1.1.0 或更早版本升级**：旧版由 Caddy 或第三方服务封装工具运行的，请改按[下面的迁移步骤](#从-caddy--第三方服务封装迁移windows-server-2025)操作。用自带命令安装服务的，需要最后手动替换一次程序（不要复制发布包中的 `config.json`）：
 
@@ -231,7 +231,7 @@ Linux 用 `sudo install -o tvb -g tvb -m 0755 新版目录/tvb-transfer ./tvb-tr
 
 ## 配置
 
-无参数运行时，优先读取**可执行文件旁的 `config.json`**，其次读取当前工作目录文件（适用于 `go run .`）。缺少配置时使用内置默认值，仍强制 HTTPS 和认证；配置错误会报错。修改配置后需要重启程序；更新账号文件和证书文件自动生效。
+无参数运行时，优先读取**可执行文件旁的 `config.json`**，其次读取当前工作目录文件（适用于 `go run .`）。缺少配置时使用内置默认值，仍强制 HTTPS 和认证；配置错误会报错。修改配置后需要重启程序；更新账号文件和证书文件自动生效。电视的绑定记录固定为配置文件旁的 `.devices.json`，没有配置项，由 `devices` 命令和绑定页面维护，不要手动编辑。
 
 ```json
 {
@@ -328,7 +328,7 @@ curl.exe --noproxy "*" -u viewer https://tvb.example.com:8443/healthz
 - `/stats`：请求、重试、失败、缓存命中、字节数等累计指标，以及：
   - `last_success`、`last_error_at`、`last_error`：最近一次从上游下载成功、失败的时间（UTC）和原因。
   - `source`：官方接口的刷新状态。刷新失败时继续使用未过期的旧地址，15 秒后再试。
-  - `rejected_clients`：`wrong_logins`（账号或密码错误）、`rate_limited`（被限流）、`tls_failures`（握手失败，多为扫描）、`refused_connections`（因连接过多而断开）、`missing_logins`（未带凭据，播放器首次请求时属于正常）。
+  - `rejected_clients`：`wrong_logins`（账号、密码、核对码或邀请码错误）、`rate_limited`（被限流）、`tls_failures`（握手失败，多为扫描）、`refused_connections`（因连接过多而断开）、`missing_logins`（未带凭据，或电视尚未绑定、令牌已失效；播放器首次请求时属于正常）。
   - `version`、`update_available`：正在运行的版本，以及可安装的新版本。
   - `certificate`：证书到期时间 `expires`、是否已设置自动续期 `auto_renew`、最近一次检查和续期的时间，以及失败原因 `last_error`。
 - 清单短缓存、连接复用、有限预取及同一对象并发下载合并用于缓解网络波动。
@@ -345,7 +345,9 @@ TVB 密钥地址 `https://ads.cdn.tvb.com/newskeys/live.key` 的部分后端只�
 
 > **状态：代码已实现，尚未在真实的 Google TV Streamer 上验收。** 交给使用者之前，请先完成本节末尾的真机检查。
 >
-> 已在 Android 14 的 Google TV 模拟器上用本仓库的服务端和合成测试流验证：写入配置、播放、停用 `launcherx` 后接管 Home、崩溃后自动重启、返回键不退出、隐藏维护页、切换音轨、断电冷启动、断网和服务端重启后恢复、休眠唤醒、覆盖升级、连续播放 4 小时。模拟器没有 `setupwraith`，也不能验证硬件解码、音画同步、真实遥控器和真实信号下的长时间播放。
+> 1.3.0（密码登录）已在 Android 14 的 Google TV 模拟器上用本仓库的服务端和合成测试流验证：播放、停用 `launcherx` 后接管 Home、崩溃后自动重启、返回键不退出、隐藏维护页、切换音轨、断电冷启动、断网和服务端重启后恢复、休眠唤醒、覆盖升级、连续播放 4 小时。模拟器没有 `setupwraith`，也不能验证硬件解码、音画同步、真实遥控器和真实信号下的长时间播放。
+>
+> 绑定电视的功能目前只通过了单元测试和本机联调，还没有在模拟器或真机上运行过。
 
 ### 部署前必读
 
@@ -358,9 +360,9 @@ Google TV 不会弹出"选择默认桌面"的对话框，必须停用原生桌�
 
 ### 不用电脑：在电视菜单里设为默认桌面
 
-装好 app 并填好服务器与账号、确认能正常播放之后，用一部与电视在同一家庭网络的手机就能完成，代替下面的第 1 步和第 4 步：
+装好 app、绑定电视并确认能正常播放之后，用一部与电视在同一家庭网络的手机就能完成，代替下面的第 1 步和第 4 步：
 
-1. 打开隐藏维护页（按键见"使用与维护"；还没有设置播放地址时，直接按确认键），选择"设为默认桌面"，用手机扫描二维码。
+1. 打开隐藏维护页（按键见"使用与维护"；还没有绑定时，直接按确认键），选择"设为默认桌面"，用手机扫描二维码。
 2. 按"打开开发者选项"，打开"无线调试"，再选择"使用配对码配对设备"。没有"开发者选项"时，先按"打开'关于'"，在"Android TV 操作系统版本号"上连按 7 次确认键。
 3. 不要关闭电视上的配对窗口，把 6 位配对码填到手机页面，IP 和端口会自动找到。
 4. 在手机上按"停用原来的桌面，改用直播桌面"并确认。完成后按遥控器的 Home 键，应当直接播放。
@@ -400,45 +402,48 @@ adb shell settings put global adb_allowed_connection_time 0
 adb shell "dumpsys wifi | grep -o 'cname=[^ ]*' | sort -u"
 ```
 
-### 2. 安装并配置
+### 2. 安装并绑定
 
-安装时看着电视屏幕，Play 保护机制可能弹窗等待确认。以后升级也用同一条命令，必须使用同一签名。`live-launcher.apk` 从 Releases 页面下载；自己构建的文件名是 `app-release.apk`：
+`live-launcher.apk` 在每次发版的运行页面下载，见[持续集成与发版](#持续集成与发版)。它只连接构建时写入的服务器，因此别人的服务器要[自己构建](android/README.md#构建)，文件名是 `app-release.apk`。
+
+安装时看着电视屏幕，Play 保护机制可能弹窗等待确认。以后升级也用同一条命令，必须使用同一签名：
 
 ```bash
 adb install -r live-launcher.apk
 ```
 
-打开 app，画面会显示"还没有设置好"。写入配置期间保持它在前台，否则系统可能在保存完成前结束后台进程：
-
 ```bash
 adb shell am start -n io.github.bitterorange.livelauncher/.MainActivity
 ```
 
-新建 `tv.json`（UTF-8），内容如下，换成自己的地址和用 `tvb-transfer users add` 建立的账号。建议给电视单独建一个账号：
+没有绑定的电视会自动显示二维码、六位核对码和"请联系家人"，不用按任何键。电视用自己生成的密钥登录，没有密码需要输入或保管。
 
-```json
-{"url": "https://tvb.example.com:8443/hls/live.m3u8", "username": "viewer", "password": "换成播放密码"}
-```
-
-通过标准输入写入，密码不会出现在命令行或日志中。Linux / macOS：
-
-```bash
-adb shell 'content write --uri content://io.github.bitterorange.livelauncher.provision/config' < tv.json
-```
-
-Windows（PowerShell 不支持 `<`，借用 cmd）：
+**在服务器上生成邀请码**。在安装目录运行，`mum` 换成这台电视的名字。它只用来区分电视，不需要先用 `users add` 建立：
 
 ```powershell
-cmd /c "adb shell content write --uri content://io.github.bitterorange.livelauncher.provision/config < tv.json"
+.\tvb-transfer.exe devices invite mum
 ```
 
-写入成功后电视会立即开始播放。命令本身不报告结果，用下面的命令确认，`last_write=ok, stored=ready` 为成功；`rejected:` 后面是被拒绝的原因，`stored=missing` 表示没有保存，重新写入一次即可：
+邀请码只显示这一次，24 小时内有效，只能用一次；`devices invite -ttl 72h mum` 可改有效期（最长 `720h`），选项要写在名字前面。Linux 用服务用户运行：`sudo -u tvb ./tvb-transfer devices invite mum`，下文的 `devices` 命令相同。
+
+**绑定**，二选一：
+
+- **扫码**：用手机扫电视上的二维码，填写电视上的核对码和邀请码。只有自己正看着这台电视时才这样做。
+- **远程**：家人把电视画面拍照发给你，你扫照片中的二维码，复制网页底部的设备编号，然后在服务器上运行下面的命令。不需要邀请码，但要确认它显示的核对码与照片一致：
+
+  ```powershell
+  .\tvb-transfer.exe devices add mum 设备编号
+  ```
+
+电视约 10 秒内开始播放；绑定画面已显示超过 15 分钟时，最多等 1 分钟。
+
+第一次运行 `devices invite` 或 `devices add` 后，服务端才开启绑定功能（约 1 秒生效，无需重启）；在此之前扫码只会看到登录框。
+
+连着 ADB 时也可以直接读取设备编号和核对码；绑定并开始播放后，`state` 为 `bound`：
 
 ```bash
 adb shell content query --uri content://io.github.bitterorange.livelauncher.provision/status
 ```
-
-**确认后立即删除 `tv.json`。** 也可以在电视的维护页"服务器与账号"中用遥控器输入。密码用 Android Keystore 加密保存在设备上，不能读回。
 
 确认音画正常后结束试播：
 
@@ -511,12 +516,46 @@ adb shell pm enable com.google.android.audioproxy
 - **卸载本 app 或更换签名之前，必须先恢复原生桌面**，否则设备没有桌面可用。
 - **系统更新之后**用 `adb shell pm list packages -d` 检查三个包。如有被重新启用的，按第 4 步的顺序重新执行；重做后若 Home 是空白，执行 `adb shell cmd package clear-package-preferred-activities io.github.bitterorange.livelauncher` 再按 Home。
 
+### 更换和撤销电视
+
+一个名字对应一台电视。绑定没有到期时间，撤销前一直有效。以下命令约 1 秒生效，无需重启：
+
+| 要做的事 | 命令 |
+| --- | --- |
+| 查看已绑定的电视和未使用的邀请 | `devices list` |
+| 换成另一台电视 | `devices invite mum`，扫码后在手机上确认更换；或 `devices add -replace mum 设备编号` |
+| 撤销电视和未使用的邀请 | `devices revoke mum` |
+
+- 被更换或撤销的电视播完已缓冲的内容后，会重新显示绑定画面。**如果它是从 1.3.0 升级来的，会改用保存的旧密码继续播放**，需要同时停用那个密码账号；停用后它会显示绑定画面。
+- 卸载重装、清除 app 数据或恢复出厂设置后，电视的设备编号会改变，按"换成另一台电视"处理。
+
+### 从 1.3.0 升级
+
+1. **先升级服务端**（`tvb-transfer update`）。现有账号和正在使用的电视不受影响。
+2. 再用 `adb install -r` 升级电视 app。绑定之前，它继续用保存的地址和密码播放。
+3. 在电视的隐藏维护页打开"绑定电视"，按[上面的方法](#2-安装并绑定)绑定。约 1 分钟内会改用绑定登录，画面会重新加载一次。旧密码留在电视上作为退路，平时不再使用。
+
+### 停用密码登录
+
+VLC、mpv 和浏览器仍然需要密码账号。如果只用电视 app 观看，先用 `devices list` 确认每台电视都已绑定，再逐个停用账号：
+
+```powershell
+.\tvb-transfer.exe users disable viewer
+```
+
+全部停用后只有已绑定的电视能登录：
+
+- VLC、mpv 不能播放，也不能再用浏览器查看 `/healthz` 和 `/stats`；`/healthz` 返回 401 就说明服务在运行。
+- 漏掉的旧电视，已升级 app 的会自动显示绑定画面；仍是 1.3.0 的会显示"账号需要检查"，升级 app 后再绑定。
+- **1.3.0 及更早的服务端没有可用的密码账号就不能启动**，`update -version` 也会拒绝退回。需要退回时，先运行 `users enable viewer`。
+
 ### 使用与维护
 
 - 正常使用不需要任何操作。断网、服务器重启等情况会显示大字提示并自动恢复。
-- **隐藏维护页**：在播放画面依次按 **上 上 下 下 左 右 左 右**（8 秒内），再**按住确认键 3 秒**。可打开系统设置、修改服务器与账号、设为默认桌面、切换音轨、查看诊断信息。断网、没有配置或播放器出错时同样可用；60 秒无操作自动返回（服务器与账号页为 10 分钟，设为默认桌面页为 15 分钟）。
+- **隐藏维护页**：在播放画面依次按 **上 上 下 下 左 右 左 右**（8 秒内），再**按住确认键 3 秒**。可打开系统设置、绑定电视、设为默认桌面、切换音轨、查看诊断信息。断网、没有绑定或播放器出错时同样可用；60 秒无操作自动返回（绑定电视页为 10 分钟，设为默认桌面页为 15 分钟）。
 - ADB 断开时，从维护页进入"系统设置 → 系统 → 开发者选项 → 无线调试"重新打开。
-- 提示"账号需要检查"时，先确认服务端账号没有被停用或改密。为避免触发服务端限流，app 至少隔 60 秒才重试；保存新密码后会立即重试。
+- 旧密码的账号被停用或改密后，还没有绑定的电视会自动显示绑定画面；完成绑定，或恢复这个账号后，会自动播放。为避免触发服务端限流，app 至少隔 60 秒才再试一次旧密码。
+- 提示"正在恢复，请稍等"且一直不消失时，是电视暂时读不到自己的密钥，不需要重新绑定；先拔电重启。
 - 连续 3 次刚启动就异常退出时，app 会进入安全模式：只显示大字，60 秒后自动再试。
 
 ### 真机检查
@@ -527,7 +566,7 @@ adb shell pm enable com.google.android.audioproxy
 | 2 | 遥控器休眠超过 1 分钟再唤醒；再过一夜试一次 | 仍在本 app，回到直播 |
 | 3 | 在播放、错误提示、维护页、系统设置中按 Home，再试按住 1–2 秒 | 都回到播放；`dumpsys activity activities` 中只有一个 `MainActivity` |
 | 4 | 首页连按 20 次返回键 | 不退出、不中断 |
-| 5 | 正常、断网、未配置时各打开一次维护页，进入系统设置再按 Home | 都能打开并返回 |
+| 5 | 正常、断网、未绑定时各打开一次维护页，进入系统设置再按 Home | 都能打开并返回 |
 | 6 | `adb shell am crash io.github.bitterorange.livelauncher` | 自动重新启动并播放 |
 | 7 | 按上文恢复原生桌面，再重新停用 | 命令全部有效 |
 | 8 | `adb shell pm list packages \| grep -E 'launcherx\|setupwraith\|audioproxy'` | 三个包名与上文一致 |
@@ -539,6 +578,10 @@ adb shell pm enable com.google.android.audioproxy
 | 14 | 在电视菜单里用手机恢复原生桌面，再重新停用 | 手机页面显示"完成"，Home 进入相应的桌面 |
 | 15 | 按 Netflix、YouTube、星标、语音键，再按 Home | 能回到播放 |
 | 16 | 在维护页切换两条音轨 | 声音正确、口型同步，重启后仍保持选择 |
+| 17 | 新装 app 后用手机扫码绑定，再拔电重启 | 不按键就显示绑定画面；绑定后自动播放，重启后仍是已绑定 |
+| 18 | `devices revoke`，再用照片中的设备编号执行 `devices add` | 先显示绑定画面，核对码不变；添加后自动播放 |
+| 19 | 从 1.3.0 覆盖升级，播放一会儿再绑定 | 升级后继续播放；绑定后 `state` 变为 `bound`，画面只重新加载一次 |
+| 20 | 绑定后连续播放 2 小时以上 | 更新登录令牌时画面和声音不中断 |
 
 ## 从源码构建
 
@@ -559,10 +602,12 @@ Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示�
 任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。
 
 - **[CI](.github/workflows/ci.yml)**：每个 PR 和合并到 `main` 后运行。服务端做格式与静态检查，在 Linux x64、Linux ARM64、Windows x64 上测试，并打包三个平台；还会在这些一次性机器上安装真实的系统服务，测试升级和失败回退；TV app 做单元测试、Lint 和构建。服务端压缩包可在运行页面下载，保留 14 天。
-- **[模拟器测试](.github/workflows/emulator.yml)**：在带硬件加速的 Google TV 模拟器（Android 14）上测试 TV app 的桌面接管、断电冷启动、断网和服务端重启后的恢复、清晰度切换、经无线调试停用和恢复原生桌面，以及连续播放。耗时较长，不影响合并；在 **Actions → Emulator Test → Run workflow** 手动运行，可填写连续播放的分钟数。它不能代替真机检查。
-- **[发版](.github/workflows/release.yml)**：在 `main` 上手动运行并填写版本号。流程会重新运行全部检查；你在运行页面批准后，用同一把密钥签名 TV app 和校验值列表（`tvb-transfer update` 据此验证下载），再创建 `v1.2.3` 形式的标签，并把服务端和 TV app 发布到同一个 Release。版本号必须大于已有版本。**标签由流程创建，不要手动推送**；中途失败不会留下标签，修好后可用同一版本号重来。
+- **[模拟器测试](.github/workflows/emulator.yml)**：在带硬件加速的 Google TV 模拟器（Android 14）上测试 TV app 的桌面接管、断电冷启动、断网和服务端重启后的恢复、扫码绑定和撤销、清晰度切换、经无线调试停用和恢复原生桌面，以及连续播放。耗时较长，不影响合并；在 **Actions → Emulator Test → Run workflow** 手动运行，可填写连续播放的分钟数。它不能代替真机检查。
+- **[发版](.github/workflows/release.yml)**：在 `main` 上手动运行并填写版本号。流程会重新运行全部检查；你在运行页面批准后，用同一把密钥签名 TV app 和校验值列表（`tvb-transfer update` 据此验证下载），再创建 `v1.2.3` 形式的标签，并把服务端发布到 Release。版本号必须大于已有版本。**标签由流程创建，不要手动推送**；中途失败不会留下标签，修好后可用同一版本号重来。
 
-首次发版前先配置签名密钥，见 [android/README.md](android/README.md#由-github-自动签名发布)；缺少密钥时发版会失败，不会发布未签名的 app。
+首次发版前先配置签名密钥、服务器地址和压缩包密码，见 [android/README.md](android/README.md#由-github-自动签名)；缺少任何一项时发版会失败。
+
+**TV app 不公开发布**，因为里面有你的服务器地址。在这次发版的运行页面底部的 **Artifacts** 下载 `live-launcher`，保留 14 天。解压得到 `live-launcher-1.2.3.7z`，再用 [7-Zip](https://www.7-zip.org/) 和 `LIVE_LAUNCHER_APK_PASSWORD` 的密码打开，里面是 `live-launcher.apk`。请自己保存一份；过期后只能重新发版或在本地构建。
 
 在仓库的 **Actions → Release → Run workflow** 选择 `main`，填写版本号（例如 `1.2.3`）后运行。也可以用 GitHub CLI：
 

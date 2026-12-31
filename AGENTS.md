@@ -7,7 +7,7 @@
 - **用途**：转发 TVB 无线新闻台（`https://news.tvb.com/tc/live/C`）的 HLS 直播，供家中电视/播放器（VLC 3.0.24、mpv，以及 `android/` 中的 Google TV 桌面客户端）稳定观看。
 - **只转发，不转码**：程序不编码、不解码、不修改分片字节和 PTS/DTS；只改写播放列表中的 URL、选择画质并对齐音视频起播点。
 - **上游统一走代理**：官方接口、主/子清单、分片、密钥全部经过 `proxy`（默认 `http://127.0.0.1:7897`）。
-- **安全默认开启**：默认 **HTTPS + 独立账号 Basic 认证（Argon2id）**。缺少证书或可用账号时拒绝启动，绝不回退为公开 HTTP；`auth.enabled` 要求 `tls.enabled`。
+- **安全默认开启**：默认 **HTTPS + 登录认证**：播放器用独立账号的 Basic 认证（Argon2id），TV app 用设备密钥换取的令牌。缺少证书，或既没有可用的密码账号也没有有效的 `.devices.json` 时拒绝启动，绝不回退为公开 HTTP；`auth.enabled` 要求 `tls.enabled`。
 - **单一静态二进制**：Go 1.26，`CGO_ENABLED=0`，Windows x64 / Linux amd64 / Linux arm64。自带服务管理（Windows SCM / systemd），不再需要 Caddy、lego 或第三方服务封装；TLS 由程序自身终止，证书由程序自己签发、续期并热加载。
 - **生产现状**：已在 Windows Server 2025 上长期运行（过去由 Caddy 终止 HTTPS、第三方封装工具做服务），现迁移为程序自带 TLS 和原生服务。
 
@@ -16,7 +16,8 @@
 ```text
 播放器 ──HTTPS──▶ tls（GetCertificate 热重载）
               ──▶ hlsEntryRedirect（/live.m3u8 → /hls/live.m3u8）
-              ──▶ auth（Basic + Argon2id，缓存/限流）
+              ──▶ auth（/hls/ 的 Bearer 令牌；其余 Basic + Argon2id，缓存/限流）
+                     ├─▶ /bind、/device/*（仅当 .devices.json 存在）
               ──▶ relay.ServeHTTP（server.go 路由）
                      │
    /hls/live.m3u8 ───┼─▶ source 解析官方接口 → 签名主清单 URL（过期/401/403 自动刷新）
@@ -35,8 +36,13 @@
 - **playlist**：保持上游时间线，只把 HTTP(S) 资源改写为本地路由；非 HTTP 方案（`skd:`、`data:`）原样保留；子清单用"主清单中的索引路径"表示（`/hls/playlist/0/1.m3u8`），CDN 令牌过期时播放器 URL 不变。
 - **quality**：按广告的分辨率选择 `720p` / `1080p` / `auto`（`auto` 受 `max_bandwidth` 限制），保留音轨/字幕组映射；缺档时选较低档，否则选最低档。
 - **sync**：视频 TS 不含音频，音轨独立；CDN 音视频窗口可能相差一个分片，因此用 `PROGRAM-DATE-TIME` 选共同起播时刻。缺少可靠锚点、嵌套或锚点离开窗口时保留原时间线。
-- **server**：路由 `/`、`/healthz`、`/stats`、`/hls/live.m3u8`、`/hls/playlist/...`、`/hls/asset`；全部资源在 `/hls/` 下，便于 VLC 复用凭据；asset URL 由进程随机密钥 HMAC-SHA256 签名，防止被当作开放代理。只允许 GET/HEAD。
-- **auth**：账号文件每秒最多重读一次（检测原子替换）；成功凭据缓存 24 小时；每 IP 每分钟 5 次失败，每分钟 30 次校验、同时最多 2 次 Argon2id 计算，超限返回 429；可信来源（局域网、30 天内登录成功的 IP）使用独立的校验额度，可信只影响限额，绝不免除密码。不信任 `X-Forwarded-Proto`。
+- **server**：路由 `/`、`/healthz`、`/stats`、`/hls/live.m3u8`、`/hls/playlist/...`、`/hls/asset`；全部资源在 `/hls/` 下，便于 VLC 复用凭据；asset URL 由进程随机密钥 HMAC-SHA256 签名，防止被当作开放代理。只允许 GET/HEAD；整个服务端唯一读取请求正文的是 `POST /bind`（最多 1 KiB），由 `auth` 在到达 relay 之前处理。
+- **auth**：账号文件每秒最多重读一次（检测原子替换）；成功凭据缓存 24 小时；每 IP 每分钟 5 次失败，每分钟 30 次校验、同时最多 2 次 Argon2id 计算，超限返回 429；可信来源（局域网、30 天内登录成功的 IP）使用独立的校验额度，可信只影响限额，绝不免除密码。不信任 `X-Forwarded-Proto`。没有可用的密码账号但有有效的 `.devices.json` 时，不做任何 Argon2id 计算，401 只带 `WWW-Authenticate: TVB-Device`；账号文件损坏时也能启动，密码登录返回 503。未登录访问 `/healthz` 必须是 401：已安装版本的 `update` 靠它判断服务正常。
+- **devices**（TV app 登录）：以下路由只在 `.devices.json` 存在时启用，否则与没有此功能时完全一样；文件损坏时返回 503，绝不当作不存在，Basic 不受影响。没有绑定任何电视的文件也算有效。
+  - `GET /device/challenge` 返回 60 秒内有效的无状态随机数；`GET /device/token` 校验设备签名（EC P-384 或 P-256，SHA-384），返回 1 小时的令牌，30 分钟后续期。先做便宜的检查，只为已绑定的设备验签。令牌只以哈希存在内存中，服务重启即失效，新令牌使旧令牌在 60 秒后失效。签名绑定 `tls.server_name`。
+  - 令牌只用于 `/hls/` 下的 `live.m3u8`、`playlist/`、`asset`、`healthz`，不能读取 `/stats`。令牌无效按未登录计数，不占密码失败额度。
+  - `GET/POST /bind` 是无脚本的中文绑定页，核对设备编号算出的核对码并使用一次性邀请码；每 IP 每分钟 5 次失败，额度与密码登录分开。
+  - 每个账号名一台设备、最多一个未用邀请；名字与 `.users.json` 无关。`devices` 命令和服务进程都会写文件，必须经过 `updateDeviceDatabase`（加锁、重读、原子替换），约 1 秒生效。
 - **guard**：每 IP 与总连接数上限（为可信来源预留名额），名额满时断开最早的未登录连接，绝不断开已登录的，也不为陌生来源断开可信来源；关闭认证时只拒绝新连接；TLS 握手失败只计数，每 5 分钟汇总一行日志，含来源 IP，不含用户名。
 - **tls**：最低 TLS 1.2；SNI 必须存在且等于 `tls.server_name`（配置为 IP 时可以没有）；约每 5 秒在新握手时尝试重载 PEM，失败时保留上一对有效证书，过期证书绝不继续提供。
 - **service**：`tvb-transfer service install|uninstall|start|stop|restart|status|print-unit`。Windows：LocalSystem、自动（延迟启动）、恢复策略 5s/10s/30s、日志 `logs\<name>.log`（10 MiB 轮转 3 份）+ 事件日志；启动在证书加载和端口绑定后才报告 Running。Linux：生成加固的 systemd unit（`ProtectSystem=strict`，只有配置目录可写，`Restart=on-failure`），日志走 journald；默认用 `$SUDO_USER`，root 必须显式 `-user root`。
@@ -48,7 +54,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `main.go` | 入口；子命令分发（`setup`、`users`、`cert`、`check`、`update`、`version`、`tls-check`、`service`）；组装 HTTP 客户端、relay、TLS、认证并运行 HTTPS 服务；信号/SCM 优雅退出 |
+| `main.go` | 入口；子命令分发（`setup`、`users`、`devices`、`cert`、`check`、`update`、`version`、`tls-check`、`service`）；组装 HTTP 客户端、relay、TLS、认证并运行 HTTPS 服务；信号/SCM 优雅退出 |
 | `config.go` | 配置结构、默认值、`config.json` 查找（程序旁 → 当前目录）、严格 JSON 解析（拒绝未知字段与 null）、CLI 覆盖、校验、相对路径解析 |
 | `source.go` | 解析官方接口得到签名 HLS 主清单地址；过期与强制刷新；URL 校验 |
 | `fetcher.go` | 上游下载：缓存、请求合并、重试、并发限制、统计、错误脱敏 |
@@ -59,7 +65,11 @@
 | `server.go` | relay 路由、清单遍历、签名 asset、401/403 时刷新上游授权、预取工作者、旧入口跳转 |
 | `auth.go` | Basic 认证中间件：账号热重载、凭据缓存、限流、429/401 响应 |
 | `guard.go` | 可信来源、连接数限制、异常来源统计与日志汇总 |
-| `accounts.go` | 账号数据库读写：严格 JSON、重复键检测、加锁事务、同目录临时文件原子替换 |
+| `devices.go` | `.devices.json` 读写：绑定、邀请码、设备编号和核对码 |
+| `device_auth.go` | TV app 登录：随机数、验签、令牌、Bearer 请求 |
+| `bind.go` / `bind.html` | 绑定页面 `/bind` 及其 CSP |
+| `devices_cli.go` | `devices` 子命令：`invite`、`add`、`revoke`、`list` |
+| `accounts.go` | 账号数据库读写：严格 JSON（`readAccountJSON` 与 `devices.go` 共用）、重复键检测、加锁事务、同目录临时文件原子替换 |
 | `password.go` | Argon2id 哈希/校验、参数解析上限、密码强度 |
 | `users_cli.go` | `users add|passwd|disable|enable|list`；密码只从交互终端读取 |
 | `tls_server.go` | 证书加载与校验、SNI 检查、热重载 |
@@ -89,9 +99,10 @@
 | `deploy/systemd/tvb-transfer-renew.{service,timer}` | Linux 续期 timer 模板（由 `.sh --mode schedule` 渲染） |
 | `android/` | Google TV 桌面客户端"直播桌面"（Kotlin + Media3），结构见 [android/README.md](android/README.md)；不进入 Go 发布包 |
 | `.github/workflows/ci.yml` | PR 与 `main` 的检查、测试和构建；同时被发版流程复用 |
-| `.github/workflows/release.yml` | 在 `main` 上手动运行并填写版本号：签名 TV app 和校验值列表，创建 `vX.Y.Z` 标签，与服务端一起发布到 GitHub Release |
+| `.github/workflows/release.yml` | 在 `main` 上手动运行并填写版本号：签名 TV app 和校验值列表，创建 `vX.Y.Z` 标签，把服务端发布到 GitHub Release；TV app 加密后只作为运行产物保留 14 天 |
 | `.github/workflows/emulator.yml`、`android/e2e/` | 在带硬件加速的 Google TV 模拟器上，用真实服务端和合成测试流做 TV app 端到端测试 |
-| `.github/actions/setup-android/`、`.github/scripts/check-apk.sh` | CI 的 Android 工具链安装；检查 APK 的签名、包名、版本和 HOME 声明 |
+| `.github/actions/setup-android/`、`.github/scripts/check-apk.sh` | CI 的 Android 工具链安装；检查 APK 的签名、包名、版本、HOME 声明和写入的服务器地址 |
+| `.github/scripts/seal-apk.sh` | 用密码把 APK 加密为 7-Zip 压缩包，文件名也加密 |
 | `.github/scripts/SignFile.java` | 用 TV app 密钥签名 `SHA256SUMS.txt` |
 | `.github/rulesets/main.json` | `main` 分支保护规则，由仓库管理员在网页导入 |
 | `config.example.json` | 公开配置模板（发布包中作为 `config.json`） |
@@ -99,7 +110,7 @@
 
 ## 3. 配置
 
-配置查找顺序：`-config` 显式路径 → 可执行文件旁 `config.json` → 当前目录 `config.json` → 内置默认值（仍强制 HTTPS+认证）。JSON 中的未知字段、`null`、多个对象都会报错；CLI 选项覆盖文件中的同名项。证书和账号文件的相对路径**相对配置文件所在目录**（无配置文件时相对程序目录）。
+配置查找顺序：`-config` 显式路径 → 可执行文件旁 `config.json` → 当前目录 `config.json` → 内置默认值（仍强制 HTTPS+认证）。JSON 中的未知字段、`null`、多个对象都会报错；CLI 选项覆盖文件中的同名项。证书和账号文件的相对路径**相对配置文件所在目录**（无配置文件时相对程序目录）。`.devices.json` 固定在该目录，没有配置项：旧版本的严格解析会拒绝新字段，使配置不能回退。
 
 | JSON 字段 | CLI | 默认值（`config.go`） | 约束 / 说明 |
 | --- | --- | --- | --- |
@@ -137,12 +148,13 @@
 | `.certs/fullchain.pem`、`.certs/privkey.pem` | 生产证书与私钥 | **否** |
 | `.certs-staging/` | 测试 CA 证书 | **否** |
 | `.users.json`（及 `.users.json.lock`） | 账号 Argon2id 哈希 | **否** |
+| `.devices.json`（及 `.devices.json.lock`） | 已绑定的电视、邀请码哈希 | **否** |
 | `.secrets/` | 阿里云 AccessKey（明文，靠目录权限保护） | **否** |
 | `.acme/`、`.acme-staging/` | lego ACME 账号与证书状态 | **否** |
 | `logs/` | Windows 服务日志 | **否** |
 | `dist/`、`*.exe`、`/tvb-transfer`、`/tvb-transfer.old`、`.update-*/`、`lego`、`lego.exe`、`.tools/` | 构建产物与工具 | **否** |
 | `android/**/build/`、`android/.gradle/`、`android/.kotlin/`、`android/local.properties`、`*.apk`、`*.aab` | Android 客户端构建产物与本地设置 | **否** |
-| `*.jks`、`*.keystore`、`*.p12`、`*.pfx`、`keystore.properties`、`tv.json` | Android 签名密钥、含播放密码的配置文件 | **否** |
+| `*.jks`、`*.keystore`、`*.p12`、`*.pfx`、`keystore.properties`、`tv.json` | Android 签名密钥、旧版 app 含播放密码的配置文件 | **否** |
 
 旧版本使用 `certs/`、`users.json`，`.gitignore` 中仍保留这些旧路径作为安全网；迁移说明见 README"从旧版本迁移"。
 
@@ -170,7 +182,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 - CI 与发版（使用说明见 README"持续集成与发版"）：
   - 任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。`.github/rulesets/main.json` 按任务名要求检查通过，**改名、增删任务时两处同步修改**，并提醒管理员更新已导入的规则，否则 PR 无法合并。
   - 第三方 action 固定到完整提交号并注明版本；只使用 `actions/*` 官方 action。
-  - TV app 的签名密钥只存在于 `release` 环境的 Secrets，仅供"Release · Sign"使用（签名 TV app 和 `SHA256SUMS.txt`），读取前需仓库所有者批准；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
+  - TV app 的签名密钥只存在于 `release` 环境的 Secrets，仅供"Release · Sign"使用（签名 TV app 和 `SHA256SUMS.txt`）；同一环境还有 `LIVE_LAUNCHER_ORIGIN` 和 `LIVE_LAUNCHER_APK_PASSWORD`。服务器地址不公开：APK 只能以加密压缩包离开该任务，不进 Release 和 `SHA256SUMS.txt`，日志和错误信息也不得写出地址，读取前需仓库所有者批准；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
   - 模拟器测试（`TV App · Emulator Test (...)`）耗时长，不是合并 PR 的必过检查；手动运行，或在开发分支改动该测试时自动运行。它构建的 APK 加入了测试 CA，绝不上传或发布；截图和日志会公开，只能使用合成流和临时账号。
   - Windows 测试任务按名字排除 3 个只适用于 Linux 路径的 systemd 测试，它们在两个 Linux 任务中运行。
   - 标签只由发版流程创建，不要手动推送。运行发版流程会公开发布，只有用户明确要求并给出版本号时才能触发：`gh api -X POST repos/{owner}/{repo}/actions/workflows/release.yml/dispatches -f ref=main -f "inputs[version]=1.2.3"`。签名审批由用户本人在网页完成，代理不得代为批准。
@@ -192,7 +204,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 
 ## 5. 安全与协作约定
 
-- **绝不读取、打印、grep、复制或上传** `.certs/`、`.certs-staging/`、`.users.json`、`.secrets/`、`.acme/`、`.acme-staging/`、`config.json` 的内容；需要时只检查是否存在。测试中使用 `t.TempDir()` 生成的临时证书/账号。
+- **绝不读取、打印、grep、复制或上传** `.certs/`、`.certs-staging/`、`.users.json`、`.devices.json`、`.secrets/`、`.acme/`、`.acme-staging/`、`config.json` 的内容；需要时只检查是否存在。测试中使用 `t.TempDir()` 生成的临时证书/账号。
 - 不要提交任何密钥、证书、私钥、账号文件、本地配置或日志；新增本地数据路径时同时加入 `.gitignore`，并以 `.` 开头命名。
 - 本仓库公开：文档、示例、测试和默认值中只使用占位值，例如域名 `tvb.example.com`、公网端口 `8443`、内网地址 `192.168.1.10`、阿里云 `YOUR_ALIBABA_CLOUD_ACCOUNT_ID`、`example.com`。不要写入真实域名、IP、账号名或主账号 ID。
 - 保持安全默认：HTTPS+认证默认开启；不要加入明文回退、URL 中携带密码、命令行/环境变量传入播放密码、信任 `X-Forwarded-Proto` 等后门式便利。密码只通过交互终端输入。
@@ -202,16 +214,20 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 
 ## 6. Google TV 桌面（launcher）客户端
 
-> **状态：代码已实现（`android/`，应用名"直播桌面 Live Launcher"，包名 `io.github.bitterorange.livelauncher`），已在 Google TV 模拟器（Android 14）上走通主要流程，等待真机验收。** 部署步骤和真机检查表见 README"Google TV 桌面客户端（直播桌面）"，构建、签名和代码结构见 [android/README.md](android/README.md)。
+> **状态：代码已实现（`android/`，应用名"直播桌面 Live Launcher"，包名 `io.github.bitterorange.livelauncher`），密码登录的 1.3.0 已在 Google TV 模拟器（Android 14）上走通主要流程；绑定登录还没有在模拟器或真机上运行过。等待真机验收。** 部署步骤和真机检查表见 README"Google TV 桌面客户端（直播桌面）"，构建、签名和代码结构见 [android/README.md](android/README.md)。
 
 实现中已经确定、修改时应保持的决定：
 
 - **停用一个包不够**：据社区记录，在 Google TV Streamer 上只停用 `launcherx` 时 Home 会被 `setupwraith` 抢走，因此 README 要求依次停用 `audioproxy`、`setupwraith`、`launcherx`，恢复顺序相反。下方任务说明原文中的单条命令已被 README 的步骤取代。
 - **停用原生桌面**：由人在菜单里确认后，app 才能停用原生桌面，绝不自动执行（用户已同意放宽下方原文的限制）。流程是"设为默认桌面"→ 手机扫码 → 填无线调试的配对码 → 在手机上确认。只连接本机 adbd；命令固定在 `HomeSwitch.kt`，失败时恢复本次的改动；配对密钥只在内存中，用完即丢；手机页面只监听家庭网络地址，路径随机，不经手任何密码。
-- **凭据**：`EncryptedSharedPreferences` 已废弃，改用 Android Keystore AES-GCM；通过受 `DUMP` 权限保护的 ContentProvider 从标准输入写入，不接受 Intent extras，不能读回。
+- **凭据**：电视用 Android Keystore 中的设备密钥登录，没有密码输入。只有密钥丢失或永久失效时才新建（设备编号随之改变，需重新绑定），临时错误绝不新建。`ProvisionProvider` 受 `DUMP` 权限保护，只提供 `/status`（`state`、`device`、`check_code`），没有写入入口，不接受 Intent extras。
+- **服务器地址**在构建时写入（`liveLauncher.origin`），是公网域名和端口，域名必须等于服务端的 `tls.server_name`。
+- **旧密码**：1.3.0 及更早版本保存的地址和密码只读，在未绑定时继续用于播放，同时每 60 秒申请一次令牌，得到后切换。被撤销的电视也会因此改回旧密码。旧密码被 401 拒绝后自动显示绑定画面，闸门放行时再试一次旧密码。设备密钥 5 秒没有结果时先用旧密码播放。旧地址与内置地址不同、连不上而内置服务器正常应答时，同样显示绑定画面，并约每 60 秒再试旧地址。以后的版本再删除这条退路。
+- **绑定画面**无需按键自动出现，每 10 秒（15 分钟后每 60 秒）查询一次；申请令牌时的 401 不关闭 `AuthGate`。断网、服务端错误或设备密钥没有应答都不等于未绑定，只能按普通故障等待重试，此时不显示绑定画面。
+- **接口约定**：核对码算法、签名文本和 `WWW-Authenticate: TVB-Device` 的错误值在 Go 与 Kotlin 两侧各实现一次，用同一组测试向量检查，修改时两侧同步，并兼容已安装的 app。
 - **认证头**只发给配置的 scheme/host/port，禁止重定向；其他来源在连接前拒绝。
 - **每种分辨率使用新的解码器**：有的解码器（已见于模拟器）声称能中途换尺寸，实际把小画面画在旧画面的左上角。`VideoRenderers` 因此禁止跨分辨率复用解码器，`QualityFade` 用最后一帧盖住切换过程并淡出。模拟器测试的 `quality` 套件检查这一点。
-- **401 至少等 60 秒、429 遵守 `Retry-After`**，Home、唤醒、网络恢复和看门狗都不能绕过。改动服务端 `auth.go` 的限流或 `Retry-After` 时，需同步检查 `android/.../network/AuthGate.kt`。
+- **401 至少等 60 秒、429 遵守 `Retry-After`**，Home、唤醒、网络恢复和看门狗都不能绕过。改动服务端 `auth.go` 的限流或 `Retry-After` 时，需同步检查 `android/.../network/AuthGate.kt`；改动 `device_auth.go` 时检查 `android/.../device/DeviceSession.kt`。
 - **服务端重启后旧分片地址返回 403**（HMAC 密钥是进程随机值），客户端据此重新拉取主清单；改动 `/hls/asset` 的状态码会影响恢复。
 - **音轨**：默认播放上游标为 `DEFAULT` 的音轨（与 `sync.go` 计算起播锚点所用的一致），维护页可切换并记住。TVB 两条音轨的真实名称尚未确认，不要写死"粤语"。
 - **崩溃恢复**依赖系统重启 HOME 应用，不使用 `AlarmManager` 或守护进程；连续 3 次启动后在 90 秒内异常结束即进入安全模式（与能否播放无关，断网不算崩溃）。
