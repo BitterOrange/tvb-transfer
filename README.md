@@ -199,7 +199,7 @@ journalctl -u tvb-transfer -f
 | `live_delay` | 音视频共同起播目标的直播延迟，至少三个目标分片周期；`0s` 保留上游起播设置 |
 | `cache_mb` | 完整对象缓存容量，单位 MiB |
 | `timeout` | 单次共享下载总时限，包含等待和重试；10 秒没有响应头或 5 秒没有新数据时，放弃该连接并重试 |
-| `retries` | 临时网络故障及 408/429/5xx、不完整响应的最少重试次数，0–5。非 0 时，除 429 外还会持续重试约 12 秒（`timeout` 较短时为其 40%），用播放器缓冲掩盖短暂中断；0 表示不重试 |
+| `retries` | 临时网络故障及 408/429/5xx、不完整响应的最少重试次数，0–5。非 0 时，除 429 外，分片和密钥会持续重试约 12 秒，播放列表约 4 秒（播放器自己也会重试；`timeout` 较短时均不超过其 40%），用播放器缓冲掩盖短暂中断；0 表示不重试 |
 | `connections` | 下载并发上限；设为 1 时需同时设 `prefetch: 0` |
 | `prefetch` | 每份媒体清单末尾的分片预取数量，0 关闭，最大 16 |
 | `page` / `source` | 默认从官方接口解析；非空 `source` 可以指定可访问的 HLS 地址，其有效期由提供方决定 |
@@ -228,7 +228,7 @@ Windows 可在管理员 PowerShell 执行 `./enable-public-access.ps1`。脚本�
 ### 被扫描或攻击时
 
 - 只接受使用 `tls.server_name` 域名的连接；直接访问 IP 的扫描器看不到证书和域名。局域网设备也必须使用域名。
-- 每个公网 IP 最多 32 个连接、局域网 IP 最多 128 个，总数 512 个，另为局域网和登录过的 IP 预留 128 个。
+- 每个公网 IP 最多 32 个连接、局域网 IP 最多 128 个，总数 512 个，另为局域网和登录过的 IP 预留 128 个。名额满时断开最早的未登录连接，不影响正在观看的连接，新观众也能连上。
 - 有异常时，日志每 5 分钟写一行 `rejected clients: ...` 汇总，包含次数和前 3 个来源 IP，不含账号和密码。日志含来源 IP，分享前请先遮盖。
 - `rejected clients` 很多说明在被扫描；`relay request failed` 很多则说明从上游拉流有问题，应检查代理。
 - 程序不能抵御占满带宽的流量攻击。只在局域网观看时，运行 `.\enable-public-access.ps1 -RemoteAddress LocalSubnet`；需要外网观看时，优先使用 WireGuard 等 VPN，不把端口开放到公网。
@@ -255,7 +255,7 @@ curl.exe --noproxy "*" -u viewer https://tvb.example.com:8443/healthz
 - `/stats`：请求、重试、失败、缓存命中、字节数等累计指标，以及：
   - `last_success`、`last_error_at`、`last_error`：最近一次从上游下载成功、失败的时间（UTC）和原因。
   - `source`：官方接口的刷新状态。刷新失败时继续使用未过期的旧地址，15 秒后再试。
-  - `rejected_clients`：`wrong_logins`（账号或密码错误）、`rate_limited`（被限流）、`tls_failures`（握手失败，多为扫描）、`refused_connections`（连接过多）、`missing_logins`（未带凭据，播放器首次请求时属于正常）。
+  - `rejected_clients`：`wrong_logins`（账号或密码错误）、`rate_limited`（被限流）、`tls_failures`（握手失败，多为扫描）、`refused_connections`（因连接过多而断开）、`missing_logins`（未带凭据，播放器首次请求时属于正常）。
 - 清单短缓存、连接复用、有限预取及同一对象并发下载合并用于缓解网络波动。
 - 缓存容量不是进程内存硬上限；还需计算下载中的对象和响应，单对象最大 32 MiB。
 - 官方签名／Cookie 过期时自动刷新；上游清单顺序或结构改变后可能需要重新打开播放地址。

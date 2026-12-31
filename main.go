@@ -88,20 +88,7 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 	if err != nil {
 		return fmt.Errorf("create upstream cookie jar: %w", err)
 	}
-	transport := &http.Transport{
-		Proxy:                 http.ProxyURL(proxyURL),
-		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   16,
-		MaxConnsPerHost:       cfg.concurrency + 4,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   8 * time.Second,
-		ResponseHeaderTimeout: 10 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		// Notice a dead proxy connection; otherwise retries would reuse it.
-		HTTP2: &http.HTTP2Config{SendPingTimeout: 5 * time.Second, PingTimeout: 5 * time.Second},
-	}
+	transport := newUpstreamTransport(proxyURL)
 	upstreamTransport := newTVBTransport(transport)
 	defer upstreamTransport.CloseIdleConnections()
 	client := &http.Client{Transport: upstreamTransport, Jar: jar, Timeout: cfg.timeout}
@@ -125,6 +112,7 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 	go handler.guard.reportLoop(ctx, guardReportInterval)
 	server := &http.Server{
 		ErrorLog:          handler.guard.errorLog(),
+		ConnContext:       handler.guard.connContext,
 		Addr:              cfg.listen,
 		Handler:           hlsEntryRedirect(authenticator.Wrap(handler)),
 		TLSConfig:         serverTLS,

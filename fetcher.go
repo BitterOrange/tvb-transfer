@@ -66,21 +66,21 @@ type fetcher struct {
 	retries  int
 	maxBytes int64
 	// Limits for a temporary outage, response headers and gaps in a body.
-	retryWindow, headerTimeout, stallTimeout time.Duration
-	capacity                                 int64
-	ctx                                      context.Context
-	slots                                    chan struct{}
-	mu                                       sync.Mutex
-	cache                                    map[string]*list.Element
-	lru                                      *list.List
-	used                                     int64
-	flights                                  map[string]*flight
-	requests                                 atomic.Uint64
-	hits                                     atomic.Uint64
-	errors                                   atomic.Uint64
-	retryCount                               atomic.Uint64
-	bytes                                    atomic.Uint64
-	elapsedMS                                atomic.Uint64
+	retryWindow, playlistWindow, headerTimeout, stallTimeout time.Duration
+	capacity                                                 int64
+	ctx                                                      context.Context
+	slots                                                    chan struct{}
+	mu                                                       sync.Mutex
+	cache                                                    map[string]*list.Element
+	lru                                                      *list.List
+	used                                                     int64
+	flights                                                  map[string]*flight
+	requests                                                 atomic.Uint64
+	hits                                                     atomic.Uint64
+	errors                                                   atomic.Uint64
+	retryCount                                               atomic.Uint64
+	bytes                                                    atomic.Uint64
+	elapsedMS                                                atomic.Uint64
 	// Guarded by mu.
 	lastSuccess, lastErrorAt time.Time
 	lastError                string
@@ -88,7 +88,10 @@ type fetcher struct {
 
 func newFetcher(ctx context.Context, client *http.Client, timeout time.Duration, retries, concurrency int, capacity int64) *fetcher {
 	return &fetcher{client: client, timeout: timeout, retries: retries, maxBytes: 32 << 20,
-		retryWindow: min(12*time.Second, timeout*2/5), headerTimeout: 10 * time.Second, stallTimeout: 5 * time.Second,
+		// Players retry playlists themselves; retrying long here as well would
+		// only delay their error message.
+		retryWindow: min(12*time.Second, timeout*2/5), playlistWindow: min(4*time.Second, timeout*2/5),
+		headerTimeout: 10 * time.Second, stallTimeout: 5 * time.Second,
 		capacity: capacity, ctx: ctx, slots: make(chan struct{}, concurrency),
 		cache: make(map[string]*list.Element), lru: list.New(), flights: make(map[string]*flight)}
 }
@@ -196,7 +199,10 @@ func retryDelay(attempt int) time.Duration {
 // download retries temporary failures at least f.retries times, and longer
 // while the outage is short enough for the player's buffer to hide it.
 func (f *fetcher) download(ctx context.Context, u *url.URL, playlist bool) (*fetchResult, error) {
-	start := time.Now()
+	start, window := time.Now(), f.retryWindow
+	if playlist {
+		window = f.playlistWindow
+	}
 	for attempt := 0; ; attempt++ {
 		result, temporary, err := f.attempt(ctx, u, playlist)
 		if err == nil || !temporary || ctx.Err() != nil {
@@ -205,7 +211,7 @@ func (f *fetcher) download(ctx context.Context, u *url.URL, playlist bool) (*fet
 		delay := retryDelay(attempt)
 		var status *upstreamError
 		limited := errors.As(err, &status) && status.status == http.StatusTooManyRequests
-		patient := f.retries > 0 && !limited && time.Since(start)+delay < f.retryWindow
+		patient := f.retries > 0 && !limited && time.Since(start)+delay < window
 		if attempt >= f.retries && !patient {
 			return nil, err
 		}

@@ -31,13 +31,13 @@
 要点：
 
 - **source**：按官方播放器所用的公开接口解析签名 HLS 地址；共享 `CookieJar`（主清单响应设置 `hdntl` Cookie）；并发刷新合并为一次请求，刷新属于服务上下文；地址未过期时后台刷新，失败则沿用旧地址，15 秒后再试；`source` 配置非空时直接使用。
-- **fetcher**：完整对象 LRU 缓存（`cache_mb`）、同 URL 并发下载合并（singleflight）、对临时网络错误与 408/429/5xx/不完整响应重试（`retries` 非 0 时持续约 12 秒，等待重试时不占下载名额）、响应头 10 秒/数据停顿 5 秒即换连接、`connections` 并发上限。共享下载属于服务上下文，一个播放器断开不会取消其他人等待的分片。截断对象从不发给播放器。
+- **fetcher**：完整对象 LRU 缓存（`cache_mb`）、同 URL 并发下载合并（singleflight）、对临时网络错误与 408/429/5xx/不完整响应重试（`retries` 非 0 时分片持续约 12 秒、播放列表约 4 秒——播放器会再叠加自己的重试，过长会触发 TV app 的 45 秒看门狗；等待重试时不占下载名额）、响应头 10 秒/数据停顿 5 秒即换连接、`connections` 并发上限（不要设 `MaxConnsPerHost`，否则卡死的代理 CONNECT 会占满名额）。共享下载属于服务上下文，一个播放器断开不会取消其他人等待的分片。截断对象从不发给播放器。
 - **playlist**：保持上游时间线，只把 HTTP(S) 资源改写为本地路由；非 HTTP 方案（`skd:`、`data:`）原样保留；子清单用"主清单中的索引路径"表示（`/hls/playlist/0/1.m3u8`），CDN 令牌过期时播放器 URL 不变。
 - **quality**：按广告的分辨率选择 `720p` / `1080p` / `auto`（`auto` 受 `max_bandwidth` 限制），保留音轨/字幕组映射；缺档时选较低档，否则选最低档。
 - **sync**：视频 TS 不含音频，音轨独立；CDN 音视频窗口可能相差一个分片，因此用 `PROGRAM-DATE-TIME` 选共同起播时刻。缺少可靠锚点、嵌套或锚点离开窗口时保留原时间线。
 - **server**：路由 `/`、`/healthz`、`/stats`、`/hls/live.m3u8`、`/hls/playlist/...`、`/hls/asset`；全部资源在 `/hls/` 下，便于 VLC 复用凭据；asset URL 由进程随机密钥 HMAC-SHA256 签名，防止被当作开放代理。只允许 GET/HEAD。
 - **auth**：账号文件每秒最多重读一次（检测原子替换）；成功凭据缓存 24 小时；每 IP 每分钟 5 次失败，每分钟 30 次校验、同时最多 2 次 Argon2id 计算，超限返回 429；可信来源（局域网、30 天内登录成功的 IP）使用独立的校验额度，可信只影响限额，绝不免除密码。不信任 `X-Forwarded-Proto`。
-- **guard**：每 IP 与总连接数上限（为可信来源预留名额）；TLS 握手失败只计数，每 5 分钟汇总一行日志，含来源 IP，不含用户名。
+- **guard**：每 IP 与总连接数上限（为可信来源预留名额），名额满时断开最早的未登录连接，绝不断开已登录的；TLS 握手失败只计数，每 5 分钟汇总一行日志，含来源 IP，不含用户名。
 - **tls**：最低 TLS 1.2；SNI 必须存在且等于 `tls.server_name`（配置为 IP 时可以没有）；约每 5 秒在新握手时尝试重载 PEM，失败时保留上一对有效证书，过期证书绝不继续提供。
 - **service**：`tvb-transfer service install|uninstall|start|stop|restart|status|print-unit`。Windows：LocalSystem、自动（延迟启动）、恢复策略 5s/10s/30s、日志 `logs\<name>.log`（10 MiB 轮转 3 份）+ 事件日志；启动在证书加载和端口绑定后才报告 Running。Linux：生成加固的 systemd unit（`ProtectSystem=strict`，只有配置目录可写，`Restart=on-failure`），日志走 journald；默认用 `$SUDO_USER`，root 必须显式 `-user root`。
 - **证书续期**：`issue-renew-cert.ps1` / `issue-renew-cert.sh` 调用 lego v5 + AliDNS DNS-01，`setup|issue|renew|schedule|unschedule`。签发后用 `tvb-transfer tls-check` 验证有效期/域名/私钥配对，再原子替换 `.certs/fullchain.pem`、`.certs/privkey.pem`；服务热加载，无需重启。`schedule` 在 Windows 注册计划任务 `tvb-transfer-renew`（S4U，每天 03:17/15:17 + 随机延迟），在 Linux 由 `deploy/systemd/` 模板生成 `tvb-transfer-renew.{service,timer}`（无 systemd 时打印 crontab 行）。

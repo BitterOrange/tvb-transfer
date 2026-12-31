@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -61,38 +62,117 @@ func TestClientKeyGroupsOneSubscriber(t *testing.T) {
 	}
 }
 
-func TestGuardConnectionLimitsKeepRoomForViewers(t *testing.T) {
+func guardTestConnect(g *clientGuard, key string, now time.Time) (*guardConn, *guardConn, bool) {
+	c := &guardConn{guard: g, key: key}
+	evicted, ok := g.admit(c, now)
+	return c, evicted, ok
+}
+
+func TestGuardConnectionLimitsEvictOldestWithoutLogin(t *testing.T) {
 	g, now := newClientGuard(), time.Now()
-	g.trust("192.0.2.1", now)
+	var crowd []*guardConn
 	for i := 0; i < guardConnectionsPerIP; i++ {
-		if !g.admit("203.0.113.1", now) {
-			t.Fatal("refused below the limit")
+		c, evicted, ok := guardTestConnect(g, "203.0.113.1", now)
+		if evicted != nil || !ok {
+			t.Fatal("limited too early")
+		}
+		crowd = append(crowd, c)
+	}
+	other, _, _ := guardTestConnect(g, "203.0.113.2", now)
+	if _, evicted, ok := guardTestConnect(g, "203.0.113.1", now); !ok || evicted != crowd[0] || g.open["203.0.113.1"] != guardConnectionsPerIP {
+		t.Fatal("a crowded address must give up its own oldest connection")
+	}
+	ctx := context.WithValue(context.Background(), guardConnKey{}, crowd[1])
+	g.loggedIn(ctx, "203.0.113.1", now)
+	for i := 0; g.total < guardMaxConnections; i++ {
+		guardTestConnect(g, fmt.Sprintf("stranger-%d", i), now)
+	}
+	// Strangers filling the table must not keep a new viewer out, and must
+	// never displace one who is watching.
+	if _, evicted, ok := guardTestConnect(g, "198.51.100.1", now); !ok || evicted != crowd[2] {
+		t.Fatal("a new viewer was refused")
+	}
+	for i := 0; i < 2*guardMaxConnections; i++ {
+		if _, evicted, _ := guardTestConnect(g, fmt.Sprintf("flood-%d", i), now); evicted == crowd[1] {
+			t.Fatal("a logged-in connection was evicted")
 		}
 	}
-	if g.admit("203.0.113.1", now) {
-		t.Fatal("one address exceeded its limit")
+	if g.total != guardMaxConnections || g.pending.Len() != guardMaxConnections-1 || other.counted {
+		t.Fatalf("total=%d pending=%d", g.total, g.pending.Len())
 	}
-	for i := 0; g.total < guardMaxConnections; i++ {
-		g.admit(fmt.Sprintf("stranger-%d", i), now)
+	if _, evicted, ok := guardTestConnect(g, "192.168.1.50", now); !ok || evicted != nil {
+		t.Fatal("no room reserved for the local network")
 	}
-	if g.admit("198.51.100.1", now) {
-		t.Fatal("total limit not enforced")
-	}
-	if !g.admit("192.0.2.1", now) || !g.admit("192.168.1.50", now) {
-		t.Fatal("strangers occupied the room for viewers")
-	}
-	if g.isTrusted("192.0.2.1", now.Add(guardTrustTTL)) {
+	if g.isTrusted("203.0.113.1", now.Add(guardTrustTTL)) {
 		t.Fatal("trust never expires")
-	}
-	g.release("203.0.113.1")
-	if g.open["203.0.113.1"] != guardConnectionsPerIP-1 {
-		t.Fatal("closed connection still counted")
 	}
 	for i := 0; i < guardMaxTrusted+5; i++ {
 		g.trust(fmt.Sprintf("viewer-%d", i), now.Add(time.Duration(i)))
 	}
 	if len(g.trusted) != guardMaxTrusted {
 		t.Fatal("trusted addresses grew without bound")
+	}
+}
+
+// A router that hides client addresses makes attackers and viewers share one.
+func TestIdleConnectionsCannotKeepViewersOut(t *testing.T) {
+	for _, http2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http2=%t", http2), func(t *testing.T) {
+			authority, options := newTLSTestAuthority(t), tlsTestPaths(t)
+			now := time.Now()
+			authority.writePair(t, options, options.serverName, now.Add(-time.Hour), now.Add(time.Hour), 31)
+			configuration, err := newServerTLS(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, _ := authTestAuthenticator(t)
+			inner, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := &http.Server{Handler: a.Wrap(authTestNext()), TLSConfig: configuration,
+				ErrorLog: a.guard.errorLog(), ConnContext: a.guard.connContext}
+			go server.ServeTLS(&guardListener{Listener: inner, guard: a.guard}, "", "")
+			defer server.Close()
+			address := inner.Addr().String()
+			dials := 0
+			viewer := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{ForceAttemptHTTP2: http2,
+				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+					dials++
+					return (&net.Dialer{}).DialContext(ctx, network, address)
+				},
+				TLSClientConfig: &tls.Config{RootCAs: authority.roots, ServerName: options.serverName}}}
+			defer viewer.CloseIdleConnections()
+			watch := func() {
+				t.Helper()
+				request, _ := http.NewRequest(http.MethodGet, "https://"+address+"/", nil)
+				request.SetBasicAuth("alice", authTestPassword)
+				response, err := viewer.Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response.Body.Close()
+				if response.StatusCode != http.StatusNoContent || (response.ProtoMajor == 2) != http2 {
+					t.Fatalf("%s %d", response.Proto, response.StatusCode)
+				}
+			}
+			flood := func() {
+				for i := 0; i < guardConnectionsLocal+20; i++ {
+					c, err := net.Dial("tcp", address)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { c.Close() })
+				}
+			}
+			flood()
+			watch()
+			flood()
+			watch()
+			if dials != 1 {
+				t.Fatalf("the watching connection was replaced: %d dials", dials)
+			}
+		})
 	}
 }
 

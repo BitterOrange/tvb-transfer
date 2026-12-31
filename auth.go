@@ -317,7 +317,7 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 				// Idle expiry avoids simultaneous HLS connections rehashing a
 				// continuously used password every minute. File reload still
 				// revokes changed/disabled accounts within one second.
-				a.guard.trust(ip, now)
+				a.guard.loggedIn(request.Context(), ip, now)
 				cached.expires = now.Add(authCacheTTL)
 				a.cache[key] = cached
 				a.mu.Unlock()
@@ -364,7 +364,7 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 			valid := pending.valid && !unavailable && pending.revision == a.revision &&
 				exists && !current.Disabled && current.PasswordHash == pending.user.PasswordHash
 			if valid {
-				a.guard.trust(ip, now)
+				a.guard.loggedIn(request.Context(), ip, now)
 				a.cacheLocked(key, current, now)
 			}
 			a.mu.Unlock()
@@ -412,7 +412,7 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 		// A concurrent reload must not reintroduce a revoked account into cache.
 		valid = valid && !unavailable && revision == a.revision
 		if valid {
-			a.guard.trust(ip, now)
+			a.guard.loggedIn(request.Context(), ip, now)
 			a.cacheLocked(key, user, now)
 		}
 		pending.valid = valid

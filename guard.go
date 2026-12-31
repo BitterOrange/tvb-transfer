@@ -1,7 +1,9 @@
 package main
 
 import (
+	"container/list"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log"
 	"net"
@@ -44,6 +46,7 @@ type clientGuard struct {
 	trusted map[string]time.Time
 	open    map[string]int
 	total   int
+	pending *list.List // connections without a login, oldest first
 	counts  [guardEvents]uint64
 	// Since the last report.
 	reported [guardEvents]uint64
@@ -51,7 +54,7 @@ type clientGuard struct {
 }
 
 func newClientGuard() *clientGuard {
-	return &clientGuard{trusted: make(map[string]time.Time), open: make(map[string]int), sources: make(map[string]int)}
+	return &clientGuard{trusted: make(map[string]time.Time), open: make(map[string]int), pending: list.New(), sources: make(map[string]int)}
 }
 
 // clientKey groups an IPv6 /64, which is a single subscriber: otherwise one
@@ -185,34 +188,82 @@ func (g *clientGuard) reportLoop(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (g *clientGuard) admit(key string, now time.Time) bool {
+// admit counts a new connection. At a limit it makes room by giving up the
+// oldest connection without a login, which the caller must close: refusing the
+// newcomer instead would let idle connections keep new viewers out.
+func (g *clientGuard) admit(c *guardConn, now time.Time) (evicted *guardConn, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	perIP, total := guardConnectionsPerIP, guardMaxConnections
-	if localClient(key) {
+	if localClient(c.key) {
 		// A router may present every internet client as its own address.
 		perIP, total = guardConnectionsLocal, total+guardTrustedHeadroom
-	} else if g.trustedLocked(key, now) {
+	} else if g.trustedLocked(c.key, now) {
 		total += guardTrustedHeadroom
 	}
-	if g.open[key] >= perIP || g.total >= total {
-		return false
+	crowded := g.open[c.key] >= perIP
+	if crowded || g.total >= total {
+		for item := g.pending.Front(); item != nil; item = item.Next() {
+			if candidate := item.Value.(*guardConn); !crowded || candidate.key == c.key {
+				evicted = candidate
+				break
+			}
+		}
+		if evicted == nil {
+			return nil, false
+		}
+		g.releaseLocked(evicted)
 	}
-	g.open[key]++
+	g.open[c.key]++
 	g.total++
-	return true
+	c.counted, c.pending = true, g.pending.PushBack(c)
+	return evicted, true
 }
 
-func (g *clientGuard) release(key string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+func (g *clientGuard) releaseLocked(c *guardConn) {
+	if !c.counted {
+		return
+	}
+	c.counted = false
+	g.settleLocked(c)
 	g.total--
-	if g.open[key]--; g.open[key] <= 0 {
-		delete(g.open, key)
+	if g.open[c.key]--; g.open[c.key] <= 0 {
+		delete(g.open, c.key)
 	}
 }
 
-// guardListener closes connections over the limits before any TLS work.
+func (g *clientGuard) settleLocked(c *guardConn) {
+	if c.pending != nil {
+		g.pending.Remove(c.pending)
+		c.pending = nil
+	}
+}
+
+type guardConnKey struct{}
+
+// connContext is an http.Server.ConnContext that lets loggedIn find the
+// connection of a request.
+func (g *clientGuard) connContext(ctx context.Context, connection net.Conn) context.Context {
+	if secure, ok := connection.(*tls.Conn); ok {
+		connection = secure.NetConn()
+	}
+	if c, ok := connection.(*guardConn); ok {
+		return context.WithValue(ctx, guardConnKey{}, c)
+	}
+	return ctx
+}
+
+// loggedIn trusts the address and protects the connection from eviction.
+func (g *clientGuard) loggedIn(ctx context.Context, key string, now time.Time) {
+	g.trust(key, now)
+	if c, ok := ctx.Value(guardConnKey{}).(*guardConn); ok {
+		g.mu.Lock()
+		g.settleLocked(c)
+		g.mu.Unlock()
+	}
+}
+
+// guardListener applies the connection limits before any TLS work.
 type guardListener struct {
 	net.Listener
 	guard *clientGuard
@@ -220,8 +271,11 @@ type guardListener struct {
 
 type guardConn struct {
 	net.Conn
-	once    sync.Once
-	release func()
+	guard *clientGuard
+	key   string
+	// Guarded by guard.mu.
+	counted bool
+	pending *list.Element // nil once logged in
 }
 
 func (l *guardListener) Accept() (net.Conn, error) {
@@ -230,18 +284,25 @@ func (l *guardListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		key := clientKey(connection.RemoteAddr().String())
-		if l.guard.admit(key, time.Now()) {
-			return &guardConn{Conn: connection, release: func() { l.guard.release(key) }}, nil
+		c := &guardConn{Conn: connection, guard: l.guard, key: clientKey(connection.RemoteAddr().String())}
+		evicted, ok := l.guard.admit(c, time.Now())
+		if evicted != nil {
+			l.guard.note(guardRefusedConnection, evicted.key)
+			evicted.Conn.Close()
 		}
-		l.guard.note(guardRefusedConnection, key)
+		if ok {
+			return c, nil
+		}
+		l.guard.note(guardRefusedConnection, c.key)
 		connection.Close()
 	}
 }
 
 func (c *guardConn) Close() error {
 	err := c.Conn.Close()
-	c.once.Do(c.release)
+	c.guard.mu.Lock()
+	defer c.guard.mu.Unlock()
+	c.guard.releaseLocked(c)
 	return err
 }
 

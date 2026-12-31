@@ -175,3 +175,52 @@ func TestSourceResolverSurvivesDepartingViewer(t *testing.T) {
 		t.Errorf("remaining viewer lost the stream: %v", err)
 	}
 }
+
+// net/http keeps an abandoned CONNECT open for a minute. Those connections
+// must not use up a limit that later attempts depend on.
+func TestHungProxyDoesNotBlockLaterAttempts(t *testing.T) {
+	proxy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	accepted := make(chan net.Conn, 64)
+	go func() {
+		for {
+			c, err := proxy.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c // Never answered.
+		}
+	}()
+	transport := newUpstreamTransport(&url.URL{Scheme: "http", Host: proxy.Addr().String()})
+	for i := 0; i < 20; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://upstream.example/a.ts", nil)
+		done := make(chan struct{})
+		go func() { defer close(done); transport.RoundTrip(request) }()
+		select {
+		case c := <-accepted:
+			defer c.Close()
+		case <-time.After(5 * time.Second):
+			t.Fatalf("attempt %d never reached the proxy", i+1)
+		}
+		cancel()
+		<-done
+	}
+}
+
+func TestPlaylistFailuresReachThePlayerSooner(t *testing.T) {
+	f := newFetcher(context.Background(), nil, 30*time.Second, 2, 1, 1024)
+	if f.retryWindow != 12*time.Second || f.playlistWindow != 4*time.Second {
+		t.Fatalf("windows: %s, %s", f.retryWindow, f.playlistWindow)
+	}
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer origin.Close()
+	f.client, f.playlistWindow = origin.Client(), 200*time.Millisecond
+	start := time.Now()
+	if _, err := f.get(context.Background(), fetcherTestURL(t, origin.URL+"/live.m3u8"), true); err == nil || time.Since(start) > 3*time.Second {
+		t.Fatalf("err=%v after %s", err, time.Since(start))
+	}
+}
