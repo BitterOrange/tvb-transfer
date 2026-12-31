@@ -38,13 +38,18 @@ internal class HomeSwitch(private val app: String, private val shell: (String) -
             }
             if (app !in run("cmd package resolve-activity --brief $HOME_INTENT")) throw IOException("another home screen")
         } catch (error: IOException) {
-            val restored = runCatching { enable(ORDER.filter { it in installed && it !in before }) }.isSuccess
+            // Without the stock home screen the setup wizard has to stay off.
+            val restored = STOCK_HOME !in before && runCatching { enable(ORDER.filter { it in installed && it !in before }) }.isSuccess
             throw SwitchException(if (restored) SwitchProblem.FAILED else SwitchProblem.FAILED_AND_STUCK).initCause(error)
         }
     }
 
     /** A change that was cut off, for example by losing the Wi-Fi. */
-    fun isHalfDone(): Boolean = packages("-d").let { STOCK_HOME !in it && SETUP_WIZARD in it }
+    fun isHalfDone(): Boolean {
+        val installed = packages("")
+        val disabled = packages("-d")
+        return ORDER.filter { it in installed }.map { it in disabled }.distinct().size > 1
+    }
 
     fun restore() {
         try {

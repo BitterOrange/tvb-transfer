@@ -46,7 +46,6 @@ function show(s) {
   $('pair').hidden = s.step !== 'pair';
   $('choose').hidden = s.step !== 'choose';
   $('risk').hidden = !s.risk;
-  $('disable').hidden = s.risk;
   for (const b of document.querySelectorAll('section button')) b.disabled = s.busy;
 }
 async function ask(path, fields) {

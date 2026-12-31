@@ -131,6 +131,15 @@ class HomeSwitchTest {
         assertEquals(SwitchProblem.FAILED_AND_STUCK, assertThrows(SwitchException::class.java) { broken.restore() }.problem)
         assertEquals(setOf(AUDIO, WIZARD, HOME), tv.disabled.toSet())
         assertFalse(whole.isHalfDone())
+        for (one in listOf(AUDIO, HOME)) {
+            tv.disabled.clear()
+            tv.disabled += one
+            assertTrue(whole.isHalfDone())
+        }
+        // The stock home screen was off before, so a failure must leave the wizard off.
+        val other = HomeSwitch(APP) { if ("resolve-activity" in it) ShellResult(0, "other.home/.Main") else tv.shell(it) }
+        assertEquals(SwitchProblem.FAILED_AND_STUCK, assertThrows(SwitchException::class.java) { other.disable(false) }.problem)
+        assertTrue(WIZARD in tv.disabled)
         tv.disabled -= HOME
         assertTrue(whole.isHalfDone())
         whole.disable(false)

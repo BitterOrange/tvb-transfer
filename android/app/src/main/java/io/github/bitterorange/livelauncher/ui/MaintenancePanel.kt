@@ -98,8 +98,10 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
         button(R.string.maintenance_diagnostics) { showDiagnostics() }
     }
 
-    private fun showHome() {
+    /** [notice] is the result of a session that ended because the network changed. */
+    private fun showHome(notice: String? = null) {
         begin(Page.HOME, R.string.maintenance_home)
+        notice?.let(::label)
         val setup = app.openHomeSetup()
         if (setup == null) {
             label(activity.getString(R.string.home_no_network))
@@ -117,7 +119,7 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
             content.addView(row)
             label(setup.url)
             val message = label(setup.message)
-            follow(setup, message)
+            follow(setup, message, notice)
             button(R.string.home_developer) { openSystemSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }.requestFocus()
             button(R.string.home_about) { openSystemSettings(Settings.ACTION_DEVICE_INFO_SETTINGS) }
         }
@@ -125,16 +127,16 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
     }
 
     /** Keeps the page in step with its session, whose result matters even if the phone is offline. */
-    private fun follow(setup: HomeSetup, message: TextView) {
+    private fun follow(setup: HomeSetup, message: TextView, notice: String?) {
         val current = visit
         message.postDelayed({
             if (visit != current) return@postDelayed
             if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 if (app.homeSetup !== setup) return@postDelayed showMenu()
-                if (!setup.isReachable) return@postDelayed showHome()
+                if (!setup.isReachable) return@postDelayed showHome(setup.result ?: notice)
                 if (message.text != setup.message) message.text = setup.message
             }
-            follow(setup, message)
+            follow(setup, message, notice)
         }, 1_000)
     }
 

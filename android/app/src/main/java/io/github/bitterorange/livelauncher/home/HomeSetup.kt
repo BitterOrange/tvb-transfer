@@ -50,6 +50,9 @@ internal class HomeSetup(
     val message: String
         @Synchronized get() = text ?: context.getString(if (ports.pairing.isEmpty()) R.string.home_waiting else R.string.home_code)
 
+    /** The last answer, if there was one, for the page that follows this one. */
+    val result: String? @Synchronized get() = text
+
     /** False once the television has moved to another address, where no phone finds this page. */
     val isReachable: Boolean
         @Synchronized get() = busy || address == homeAddress(context)
