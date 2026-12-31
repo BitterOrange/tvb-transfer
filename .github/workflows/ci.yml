@@ -171,7 +171,29 @@ jobs:
           keytool -genkeypair -keystore "$LIVE_LAUNCHER_KEYSTORE" -storepass throwaway \
             -alias throwaway -keyalg RSA -keysize 2048 -validity 1 -dname CN=throwaway
           ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease -PliveLauncher.version=1.2.3
-      - run: .github/scripts/check-apk.sh android/app/build/outputs/apk/release/app-release.apk 1.2.3
+      - name: Check the APK
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          .github/scripts/check-apk.sh "$apk" 1.2.3 tvb.example.com:8443
+          if .github/scripts/check-apk.sh "$apk" 1.2.3 other.example.com:8443; then
+            echo "::error::An APK for another server was accepted."
+            exit 1
+          fi
+      - name: Test sealing the APK
+        env:
+          LIVE_LAUNCHER_APK_PASSWORD: throwaway-password
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          sealed=$RUNNER_TEMP/sealed.7z
+          .github/scripts/seal-apk.sh "$apk" "$sealed"
+          7z e -so "-p$LIVE_LAUNCHER_APK_PASSWORD" "$sealed" | cmp - "$apk"
+          # Neither the content nor the file list opens without the password.
+          for command in t l; do
+            if output=$(7z "$command" -pwrong-password "$sealed" 2>&1) || grep -F app-release <<< "$output"; then
+              echo "::error::\"7z $command\" worked with a wrong password."
+              exit 1
+            fi
+          done
       - name: Test the release signature
         env:
           LIVE_LAUNCHER_KEYSTORE: ${{ runner.temp }}/throwaway.jks

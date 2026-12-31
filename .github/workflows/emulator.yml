@@ -9,7 +9,7 @@ on:
       soak_minutes:
         description: Minutes of continuous playback (at most 300)
         type: number
-        default: 30
+        default: 70
   push:
     branches-ignore: [main]
     paths:
@@ -77,7 +77,7 @@ jobs:
         run: android/e2e/prepare.sh "$RUNNER_TEMP/e2e" "${{ matrix.suite }}"
       - name: Test
         env:
-          SOAK_MINUTES: ${{ inputs.soak_minutes || 30 }}
+          SOAK_MINUTES: ${{ inputs.soak_minutes || 70 }}
         run: python3 android/e2e/run.py "$RUNNER_TEMP/e2e" "${{ matrix.suite }}" "$SOAK_MINUTES"
       # Screenshots and logs only. The app of this test is never uploaded.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

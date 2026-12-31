@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Check a signed release APK: signature, package, version and the HOME role.
-# Usage: check-apk.sh <apk> <version>
+# Check a signed release APK: signature, package, version, the HOME role and the
+# server it is built for. That address is private, so it is never printed.
+# Usage: check-apk.sh <apk> <version> <host[:port]>
 set -euo pipefail
 apk=$1
 version=$2
+origin=$3
 tools="$ANDROID_HOME/build-tools/36.0.0"
 
 certificates=$("$tools/apksigner" verify --print-certs "$apk")
@@ -23,6 +25,12 @@ fi
 manifest=$("$tools/aapt2" dump xmltree --file AndroidManifest.xml "$apk")
 if ! grep -q 'android.intent.category.HOME' <<< "$manifest"; then
   echo "::error::The APK does not declare HOME, so it cannot be the launcher." >&2
+  exit 1
+fi
+# The value follows the name in the next line.
+built=$(sed -n '/="io\.github\.bitterorange\.livelauncher\.ORIGIN"/{n;s/.*:value([^)]*)="\([^"]*\)".*/\1/p;}' <<< "$manifest")
+if [[ -z $origin || $built != "$origin" ]]; then
+  echo "::error::The APK is not built for the expected server." >&2
   exit 1
 fi
 

@@ -3,17 +3,20 @@
 Usage: run.py <work directory> <home|recovery|quality|wireless|soak> [soak minutes]
 """
 import base64
+import http.client
 import json
 import os
 import re
 import signal
 import socket
+import ssl
 import struct
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import urllib.parse
 import zlib
 from xml.etree import ElementTree
 
@@ -25,12 +28,11 @@ STOCK = "com.google.android.apps.tv.launcherx"
 AVD = "e2e"
 
 WORK, SUITE = os.path.abspath(sys.argv[1]), sys.argv[2]
-SOAK_MINUTES = int(sys.argv[3]) if len(sys.argv) > 3 else 30
+SOAK_MINUTES = int(sys.argv[3]) if len(sys.argv) > 3 else 70
 OUT = f"{WORK}/out"
-PASSWORD = open(f"{WORK}/password").read().strip()
 
 emulator = relay = None
-results = []
+results, codes = [], []
 
 
 def log(text):
@@ -172,6 +174,26 @@ def stop_relay():
     relay.wait(20)
 
 
+def devices(*args):
+    """The command with which the owner invites, adds and revokes TVs."""
+    done = subprocess.run([f"{WORK}/relay", "devices", "-config", f"{WORK}/relay.json", *args], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, f"devices {args[0]} failed: {done.stderr[-400:]}"
+    return done.stdout
+
+
+def bind_page(method, target, **form):
+    """Uses the page of the relay as a phone does. Returns the status and the page."""
+    trust = ssl.create_default_context(cafile=f"{WORK}/ca.pem")
+    connection = http.client.HTTPSConnection("relay.test", 8443)
+    # Connected here, because only the emulator knows this name.
+    connection.sock = trust.wrap_socket(socket.create_connection(("127.0.0.1", 8443), 20), server_hostname="relay.test")
+    connection.request(method, target, urllib.parse.urlencode(form), {"Content-Type": "application/x-www-form-urlencoded"})
+    answer = connection.getresponse()
+    page = answer.read().decode()
+    connection.close()
+    return answer.status, page
+
+
 def boot():
     global emulator
     start = time.time()
@@ -223,20 +245,48 @@ def setup():
     sh("settings put secure attentive_timeout -1")
     adb("install", "-r", f"{WORK}/app.apk", timeout=300)
     sh(f"am start -W -n {APP}/.MainActivity")
-    provider = f"content://{APP}.provision"
-    status = lambda: sh(f"content query --uri {provider}/status")
-    assert "stored=missing" in status(), status()
-    shot("setup-unconfigured")
-    write = lambda url: adb(
-        "shell", f"content write --uri {provider}/config",
-        data=json.dumps({"url": url, "username": "viewer", "password": PASSWORD}).encode())
-    write("http://relay.test:8443/hls/live.m3u8")
-    assert "rejected:NOT_HTTPS" in status(), status()
-    write("https://relay.test:8443/hls/live.m3u8")
-    assert "last_write=ok, stored=ready" in status(), status()
+    # Nobody presses a key from here until the picture moves.
+    tv = wait_unbound(60)
+    shot("setup-unbound")
+    code = re.search(r"\b\w{4}-\w{4}-\w{4}\b", devices("invite", "mum"))[0]
+    codes.append(code)
+    for _ in range(10):  # The relay looks for its first devices file once per second.
+        status, page = bind_page("GET", f"/bind?d={tv['device']}")
+        if status == 200:
+            break
+        time.sleep(0.5)
+    assert status == 200 and tv["device"] in page, f"no form: {status}"
+    form = {"device": tv["device"], "code": code}
+    wrong = f"{(int(tv['check_code']) + 1) % 1_000_000:06d}"
+    status, _ = bind_page("POST", "/bind", check=wrong, **form)
+    assert status == 403 and tv["device"] not in devices("list"), f"a wrong check code was not refused: {status}"
+    status, _ = bind_page("POST", "/bind", check=tv["check_code"], **form)
+    assert status == 200 and tv["device"] in devices("list"), f"not bound: {status}"
     seconds = wait_playing(90)
+    assert provision()["state"] == "bound", provision()
     shot("setup-playing")
-    return f"playing {seconds} s after the configuration was written"
+    return f"playing {seconds} s after a phone bound the TV"
+
+
+def provision():
+    """What the app tells adb: state, device and check_code."""
+    row = sh(f"content query --uri content://{APP}.provision/status")
+    found = dict(re.findall(r"(\w+)=([^,\s]*)", row))
+    assert found.keys() == {"state", "device", "check_code"} and found["device"], row
+    return found
+
+
+def wait_unbound(limit):
+    """Waits for the screen with the check code."""
+    start = time.time()
+    while (tv := provision())["state"] != "unbound" or not shows(tv["check_code"]):
+        assert time.time() - start < limit, f"no check code on the screen: {tv['state']}, {list(texts())}"
+        time.sleep(2)
+    return tv
+
+
+def shows(check_code):
+    return any(f"{check_code[:3]} {check_code[3:]}" in text for text in texts())
 
 
 # Checks. Each one starts and ends with playback on screen.
@@ -323,11 +373,14 @@ def open_maintenance():
 def maintenance_page():
     open_maintenance()
     shot("home-maintenance")
+    choose("绑定电视")
+    shot("home-binding")
+    assert shows(provision()["check_code"]), f"no check code on the page: {list(texts())}"
     sh("input keyevent 3")
     time.sleep(2)
     assert not maintenance_visible(), "HOME did not close the page"
     wait_playing(20)
-    return "opened by the hidden sequence, closed by HOME"
+    return "opened by the hidden sequence, shows the check code, closed by HOME"
 
 
 def standby():
@@ -402,6 +455,20 @@ def network_outage():
     seconds = wait_playing(150)
     assert pid() == before, "the app was restarted"
     return f"playing {seconds} s after a 6 min outage"
+
+
+def revoke():
+    before = pid()
+    devices("revoke", "mum")
+    start = time.time()
+    tv = wait_unbound(75)
+    seconds = round(time.time() - start)
+    shot("recovery-revoked")
+    devices("add", "mum", tv["device"])
+    back = wait_playing(60)
+    assert provision()["state"] == "bound", provision()
+    assert pid() == before, "the app was restarted"
+    return f"check code on the screen after {seconds} s, playing {back} s after the TV was added again"
 
 
 def update():
@@ -667,11 +734,18 @@ def logcat():
         return file.read()
 
 
-def no_password_in_log():
+def no_secret_in_log():
     text = logcat()
-    basic = base64.b64encode(f"viewer:{PASSWORD}".encode()).decode()
-    assert PASSWORD not in text and basic not in text, "the password is in logcat"
-    return f"{text.count(chr(10))} lines checked"
+    for code in codes:
+        assert code not in text and code.replace("-", "") not in text, "an invitation code is in logcat"
+    assert "Bearer " not in text and "TVB-Device" not in text, "an authorization header is in logcat"
+    # Tokens, keys and nonces look like this. Only the lines of the app count.
+    pids = set(re.findall(rf"am_proc_start.*?\[\d+,(\d+),\d+,{re.escape(APP)},", text))
+    assert pids, "logcat does not know the app"
+    lines = re.findall(rf"^[^(\n]*\( *(?:{'|'.join(pids)})\): (.*)", text, re.M)
+    for word in re.findall(r"[\w-]{43,}", "\n".join(lines), re.A):
+        assert not (re.search("[a-z]", word) and re.search("[A-Z]", word) and re.search("[0-9]", word)), f"a token or key is in logcat: {word}"
+    return f"{text.count(chr(10))} lines checked, {len(lines)} of them by the app"
 
 
 def no_anr():
@@ -683,7 +757,7 @@ def no_anr():
 SUITES = {
     "home": [replace_stock_launcher, home_and_back_keys, other_keys, system_settings, maintenance_page, standby],
     "recovery": [lambda: f"playing after {disable_stock(cold=False)} s", power_cuts, crash, crash_loop,
-                 server_restart, network_outage, update],
+                 server_restart, network_outage, revoke, update],
     "quality": [quality_changes],
     "wireless": [connect_wifi, quick_visits, disable_by_phone, restore_by_phone],
     "soak": [lambda: f"playing after {disable_stock(cold=False)} s", soak],
@@ -733,7 +807,7 @@ def main():
         for action in SUITES[SUITE]:
             name = action.__name__.replace("_", " ")
             check("disable stock launcher" if "lambda" in name else name, action)
-        check("no password in log", no_password_in_log)
+        check("no secret in log", no_secret_in_log)
         check("no anr", no_anr)
     summary = [f"### Emulator test: {SUITE}", "", "| Check | Result | Detail |", "| --- | --- | --- |"]
     summary += [f"| {n} | {'pass' if ok else '**FAIL**'} | {' '.join(d.split())[:300].replace('|', '/')} |" for n, ok, d in results]

@@ -1,9 +1,10 @@
 name: Release
 run-name: Release ${{ inputs.version }}
 
-# Run by hand on main. Checks, signs and publishes the server archives and the
-# TV app in one GitHub release. The tag is created with the release, so a run
-# that fails leaves no tag behind.
+# Run by hand on main. Checks, signs and publishes the server archives in a
+# GitHub release. The tag is created with the release, so a run that fails
+# leaves no tag behind. The TV app contains the private address of the server, so
+# it is not published: this run keeps it as an artifact sealed with a password.
 on:
   workflow_dispatch:
     inputs:
@@ -74,6 +75,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Everybody can read this log, so no message quotes a value.
+      - name: Check the private settings
+        env:
+          LIVE_LAUNCHER_ORIGIN: ${{ secrets.LIVE_LAUNCHER_ORIGIN }}
+          LIVE_LAUNCHER_APK_PASSWORD: ${{ secrets.LIVE_LAUNCHER_APK_PASSWORD }}
+        run: |
+          if [[ ! $LIVE_LAUNCHER_ORIGIN =~ ^[a-z0-9.-]+(:[0-9]+)?$ || ${LIVE_LAUNCHER_ORIGIN%:*} == tvb.example.com ]]; then
+            echo "::error::The secret LIVE_LAUNCHER_ORIGIN must be the real host[:port] in lower case. See android/README.md."
+            exit 1
+          fi
+          if (( ${#LIVE_LAUNCHER_APK_PASSWORD} < 16 )) || [[ $LIVE_LAUNCHER_APK_PASSWORD == *[[:cntrl:]]* ]]; then
+            echo "::error::The secret LIVE_LAUNCHER_APK_PASSWORD must be one line of at least 16 characters. See android/README.md."
+            exit 1
+          fi
+          # GitHub hides the whole secret by itself, but not the host alone.
+          echo "::add-mask::${LIVE_LAUNCHER_ORIGIN%:*}"
       - uses: ./.github/actions/setup-android
         with:
           cache: "" # Nothing written by another run gets near the signing key.
@@ -85,6 +102,7 @@ jobs:
           LIVE_LAUNCHER_KEYSTORE_PASSWORD: ${{ secrets.LIVE_LAUNCHER_KEYSTORE_PASSWORD }}
           LIVE_LAUNCHER_KEY_ALIAS: ${{ secrets.LIVE_LAUNCHER_KEY_ALIAS }}
           LIVE_LAUNCHER_KEY_PASSWORD: ${{ secrets.LIVE_LAUNCHER_KEY_PASSWORD }}
+          LIVE_LAUNCHER_ORIGIN: ${{ secrets.LIVE_LAUNCHER_ORIGIN }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           for name in KEYSTORE_BASE64 LIVE_LAUNCHER_KEYSTORE_PASSWORD LIVE_LAUNCHER_KEY_ALIAS; do
@@ -97,12 +115,15 @@ jobs:
           (umask 077; base64 --decode <<< "$KEYSTORE_BASE64" > "$LIVE_LAUNCHER_KEYSTORE")
           unset KEYSTORE_BASE64
           ./gradlew --no-daemon :app:assembleRelease "-PliveLauncher.version=$VERSION"
-      - name: Verify the APK
+      - name: Verify and seal the APK
         env:
+          LIVE_LAUNCHER_ORIGIN: ${{ secrets.LIVE_LAUNCHER_ORIGIN }}
+          LIVE_LAUNCHER_APK_PASSWORD: ${{ secrets.LIVE_LAUNCHER_APK_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk live-launcher.apk
-          .github/scripts/check-apk.sh live-launcher.apk "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          .github/scripts/check-apk.sh live-launcher.apk "$VERSION" "$LIVE_LAUNCHER_ORIGIN" | tee -a "$GITHUB_STEP_SUMMARY"
+          .github/scripts/seal-apk.sh live-launcher.apk "live-launcher-$VERSION.7z"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server
@@ -117,7 +138,7 @@ jobs:
           LIVE_LAUNCHER_KEY_PASSWORD: ${{ secrets.LIVE_LAUNCHER_KEY_PASSWORD }}
         run: |
           mkdir signed
-          cp live-launcher.apk server/tvb-transfer-linux-amd64.tar.gz server/tvb-transfer-linux-arm64.tar.gz \
+          cp server/tvb-transfer-linux-amd64.tar.gz server/tvb-transfer-linux-arm64.tar.gz \
             server/tvb-transfer-windows-amd64.zip signed/
           (cd signed && sha256sum -- * > ../SHA256SUMS.txt)
           mv SHA256SUMS.txt signed/
@@ -132,6 +153,12 @@ jobs:
         with:
           name: signed
           path: signed
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-launcher
+          path: live-launcher-${{ needs.version.outputs.version }}.7z
           if-no-files-found: error
           retention-days: 14
 
@@ -154,8 +181,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.version.outputs.version }}
         run: |
-          files=(live-launcher.apk tvb-transfer-linux-amd64.tar.gz
-            tvb-transfer-linux-arm64.tar.gz tvb-transfer-windows-amd64.zip)
+          files=(tvb-transfer-linux-amd64.tar.gz tvb-transfer-linux-arm64.tar.gz
+            tvb-transfer-windows-amd64.zip)
           sha256sum --check --strict SHA256SUMS.txt
           # Re-running this job later does not repeat the first check.
           newest=$({ gh release list --limit 100 --json tagName --jq '.[].tagName'; echo "$TAG"; } |
