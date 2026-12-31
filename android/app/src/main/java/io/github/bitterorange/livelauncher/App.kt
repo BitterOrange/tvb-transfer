@@ -21,6 +21,7 @@ import io.github.bitterorange.livelauncher.config.StoredConfig
 import io.github.bitterorange.livelauncher.home.HomeSetup
 import io.github.bitterorange.livelauncher.home.HomeSetupService
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
@@ -45,13 +46,19 @@ open class App : Application() {
 
     /** Null without a home network. Call only while the activity is in front. */
     internal fun openHomeSetup(): HomeSetup? {
-        homeSetup?.let { return it }
-        if (HomeSetup.homeAddress(this) == null) return null
+        homeSetup?.let { if (it.reuse()) return it }
+        val address = HomeSetup.homeAddress(this) ?: return null
+        val setup = try {
+            HomeSetup(this, address, { configStore.load() is StoredConfig.Ready }) {
+                homeSetup = null
+                HomeSetupService.stop()
+            }
+        } catch (_: IOException) {
+            return null // The network went away at this moment.
+        }
+        homeSetup = setup
         HomeSetupService.start(this)
-        return HomeSetup(this, { configStore.load() is StoredConfig.Ready }) {
-            homeSetup = null
-            HomeSetupService.stop()
-        }.also { homeSetup = it }
+        return setup
     }
 
     override fun onCreate() {

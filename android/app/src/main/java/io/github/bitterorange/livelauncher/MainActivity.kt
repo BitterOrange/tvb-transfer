@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         // A recreated activity shares its task with this one, which it must not finish.
         if (newest?.get() === this) newest = null
+        maintenance.close()
         super.onDestroy()
     }
 

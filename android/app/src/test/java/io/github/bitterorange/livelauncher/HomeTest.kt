@@ -121,13 +121,35 @@ class HomeSwitchTest {
         assertEquals(SwitchProblem.FAILED_AND_STUCK, problem(tv))
     }
 
+    /** With the wizard on and the stock home screen off the television may restart for ever. */
+    @Test
+    fun neverEnablesTheWizardWithoutTheStockHomeScreen() {
+        val tv = FakeTelevision(AUDIO, WIZARD, HOME)
+        val whole = HomeSwitch(APP, tv::shell)
+        whole.disable(false)
+        val broken = HomeSwitch(APP) { if (it == "pm enable $HOME") ShellResult(1, "") else tv.shell(it) }
+        assertEquals(SwitchProblem.FAILED_AND_STUCK, assertThrows(SwitchException::class.java) { broken.restore() }.problem)
+        assertEquals(setOf(AUDIO, WIZARD, HOME), tv.disabled.toSet())
+        assertFalse(whole.isHalfDone())
+        tv.disabled -= HOME
+        assertTrue(whole.isHalfDone())
+        whole.disable(false)
+        assertTrue(whole.isStockDisabled())
+    }
+
+    @Test
+    fun aLostConnectionWhileRestoringIsNotSilent() {
+        val switch = HomeSwitch(APP) { throw IOException("gone") }
+        assertEquals(SwitchProblem.FAILED_AND_STUCK, assertThrows(SwitchException::class.java) { switch.restore() }.problem)
+    }
+
     @Test
     fun commandsForAComputer() {
         assertEquals(
             "adb shell \"pm disable-user --user 0 $AUDIO && pm disable-user --user 0 $WIZARD && pm disable-user --user 0 $HOME\"",
             HomeSwitch.DISABLE_COMMAND,
         )
-        assertEquals("adb shell \"pm enable $HOME; pm enable $WIZARD; pm enable $AUDIO\"", HomeSwitch.RESTORE_COMMAND)
+        assertEquals("adb shell \"pm enable $HOME && pm enable $WIZARD && pm enable $AUDIO\"", HomeSwitch.RESTORE_COMMAND)
     }
 }
 

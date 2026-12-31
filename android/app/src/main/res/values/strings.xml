@@ -65,9 +65,11 @@
     <string name="home_not_configured">还没有设置播放地址和账号。请先设置好并确认能播放，再停用原来的桌面。</string>
     <string name="home_not_launcher">这个版本的直播桌面不能作为默认桌面，请安装正式版。没有做任何改动。</string>
     <string name="home_unknown_device">这台设备上没有找到 Google TV 的桌面。没有做任何改动。</string>
-    <string name="home_wifi">这台电视的 Wi-Fi 是开机向导保存的，停用后可能会断网。没有做任何改动。\n建议先在电视上“忘记”这个 Wi-Fi，再从“设置 → 网络”重新连接，然后重试。</string>
-    <string name="home_failed">没有成功，已经恢复原状。请重试。</string>
-    <string name="home_stuck">没有成功，也没能完全恢复。先不要重启电视，请点“恢复原来的桌面”。</string>
+    <string name="home_wifi">这台电视的 Wi-Fi 是开机向导保存的，停用后可能会断网。没有做任何改动。\n建议先在电视上“忘记”这个 Wi-Fi，再从“设置 → 网络”重新连接，然后重试。\n如果选择继续后网络断开：先不要重启电视，重新连接 Wi-Fi、打开“无线调试”，再重新打开“设为默认桌面”扫码，重做一次。</string>
+    <string name="home_failed">没有成功，已经恢复原状。如果电视上还装有其他桌面 app，请先卸载它，再重试。</string>
+    <string name="home_stuck">没有成功，也没能完全恢复。先不要重启电视。请确认电视已连接 Wi-Fi、“无线调试”已打开，再点“恢复原来的桌面”。</string>
+    <string name="home_lost">与无线调试的连接断开了（%1$s），改动可能只完成了一半。先不要重启电视。请连接 Wi-Fi、打开“无线调试”，重新配对后再停用或恢复一次。</string>
+    <string name="home_half_done">已连接。上次的改动只完成了一半。请再停用一次，或恢复原来的桌面。</string>
 
     <string name="audio_default">跟随节目默认</string>
     <string name="audio_track">音轨 %1$d</string>

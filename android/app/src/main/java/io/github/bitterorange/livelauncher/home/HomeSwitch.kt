@@ -43,26 +43,21 @@ internal class HomeSwitch(private val app: String, private val shell: (String) -
         }
     }
 
+    /** A change that was cut off, for example by losing the Wi-Fi. */
+    fun isHalfDone(): Boolean = packages("-d").let { STOCK_HOME !in it && SETUP_WIZARD in it }
+
     fun restore() {
-        val installed = packages("")
         try {
+            val installed = packages("")
             enable(ORDER.filter { it in installed })
         } catch (error: IOException) {
             throw SwitchException(SwitchProblem.FAILED_AND_STUCK).initCause(error)
         }
     }
 
-    /** The stock home screen comes first, for the same reason. */
+    /** The stock home screen comes first, and without it nothing else, for the same reason. */
     private fun enable(names: List<String>) {
-        var failure: IOException? = null
-        for (name in names.reversed()) {
-            try {
-                run("pm enable $name")
-            } catch (error: IOException) {
-                failure = error
-            }
-        }
-        failure?.let { throw it }
+        for (name in names.reversed()) run("pm enable $name")
         if (packages("-d").any { it in names }) throw IOException("a package is still disabled")
     }
 
@@ -81,8 +76,8 @@ internal class HomeSwitch(private val app: String, private val shell: (String) -
         private const val HOME_INTENT = "-a android.intent.action.MAIN -c android.intent.category.HOME"
         private val ORDER = listOf("com.google.android.audioproxy", SETUP_WIZARD, STOCK_HOME)
 
-        /** For a computer with adb. Each stops at the first failure or goes on, whichever is safe. */
+        /** For a computer with adb. Each stops at the first failure. */
         val DISABLE_COMMAND = ORDER.joinToString(" && ", "adb shell \"", "\"") { "pm disable-user --user 0 $it" }
-        val RESTORE_COMMAND = ORDER.reversed().joinToString("; ", "adb shell \"", "\"") { "pm enable $it" }
+        val RESTORE_COMMAND = ORDER.reversed().joinToString(" && ", "adb shell \"", "\"") { "pm enable $it" }
     }
 }

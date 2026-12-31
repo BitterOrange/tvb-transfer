@@ -2,6 +2,7 @@ package io.github.bitterorange.livelauncher.home
 
 import java.io.BufferedInputStream
 import java.io.Closeable
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.Inet4Address
@@ -66,8 +67,11 @@ internal class PhonePage(address: InetAddress, private val answer: (PhoneRequest
 
     private fun serve(socket: Socket) {
         socket.soTimeout = 5_000
-        val input = BufferedInputStream(socket.inputStream)
+        val input = Limited(BufferedInputStream(socket.inputStream))
         val (method, path) = line(input).split(' ').also { if (it.size != 3) return reply(socket, 400, "") }
+        val parts = path.split('/')
+        val known = parts.size == 3 && MessageDigest.isEqual(parts[1].toByteArray(), token.toByteArray())
+        if (!known) return reply(socket, 404, "")
         var length = 0
         for (i in 0..MAX_HEADERS) {
             val header = line(input)
@@ -78,9 +82,6 @@ internal class PhonePage(address: InetAddress, private val answer: (PhoneRequest
             }
         }
         if (length !in 0..MAX_BODY) return reply(socket, 400, "")
-        val parts = path.split('/')
-        val known = parts.size == 3 && MessageDigest.isEqual(parts[1].toByteArray(), token.toByteArray())
-        if (!known) return reply(socket, 404, "")
         val request = when {
             method == "GET" && parts[2] == "" -> PhoneRequest.Page
             method == "GET" && parts[2] == "status" -> PhoneRequest.Status
@@ -89,6 +90,19 @@ internal class PhonePage(address: InetAddress, private val answer: (PhoneRequest
         }
         val body = answer(request) ?: return reply(socket, 404, "")
         reply(socket, 200, body, if (request == PhoneRequest.Page) "text/html" else "application/json")
+    }
+
+    /** The read timeout alone would let a slow visitor keep a worker for ever. */
+    private class Limited(input: InputStream) : FilterInputStream(input) {
+        private val end = System.nanoTime() + MAX_NANOS
+
+        override fun read(): Int = check { super.read() }
+        override fun read(bytes: ByteArray, offset: Int, count: Int): Int = check { super.read(bytes, offset, count) }
+
+        private inline fun check(read: () -> Int): Int {
+            if (System.nanoTime() - end > 0) throw IOException("too slow")
+            return read()
+        }
     }
 
     private fun line(input: InputStream): String {
@@ -132,6 +146,7 @@ internal class PhonePage(address: InetAddress, private val answer: (PhoneRequest
         private const val MAX_LINE = 4096
         private const val MAX_HEADERS = 64
         private const val MAX_BODY = 1024
+        private const val MAX_NANOS = 10_000_000_000
 
         /** Only addresses of a home network; the page must not face the internet. */
         fun isUsable(address: InetAddress) = address is Inet4Address && address.isSiteLocalAddress

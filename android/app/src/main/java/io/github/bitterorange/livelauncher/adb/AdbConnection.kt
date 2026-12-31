@@ -11,6 +11,8 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.GeneralSecurityException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -23,21 +25,35 @@ internal class WrongCodeException : IOException("wrong pairing code")
 /** Speaks to the adb daemon of this very device, and to nothing else. */
 internal object LocalAdb {
     private const val TIMEOUT_MS = 10_000
+    private const val DEADLINE_S = 40L
+    private val clock = Executors.newSingleThreadScheduledExecutor { Thread(it, "adb-deadline").apply { isDaemon = true } }
+
+    /** The read timeout alone would let a slow peer go on for ever. */
+    internal fun <T> limited(socket: Socket, action: () -> T): T {
+        val deadline = clock.schedule({ socket.close() }, DEADLINE_S, TimeUnit.SECONDS)
+        try {
+            return action()
+        } finally {
+            deadline.cancel(false)
+        }
+    }
 
     /** Makes adbd trust [key]. The code is the one shown in the system settings. */
     fun pair(port: Int, code: String, key: AdbKey) {
         open(port).use { plain ->
-            val socket = secure(plain, key)
-            val exported = SSLSockets.exportKeyingMaterial(socket, "adb-label\u0000", null, 64)
-                ?: throw IOException("no keying material")
-            Pairing(code.toByteArray() + exported).run(DataInputStream(socket.inputStream), socket.outputStream, key)
+            limited(plain) {
+                val socket = secure(plain, key)
+                val exported = SSLSockets.exportKeyingMaterial(socket, "adb-label\u0000", null, 64)
+                    ?: throw IOException("no keying material")
+                Pairing(code.toByteArray() + exported).run(DataInputStream(socket.inputStream), socket.outputStream, key)
+            }
         }
     }
 
     fun connect(port: Int, key: AdbKey): AdbConnection {
         val plain = open(port)
         try {
-            return AdbConnection(plain) { secure(it, key) }
+            return limited(plain) { AdbConnection(plain) { secure(it, key) } }
         } catch (error: Throwable) {
             plain.close()
             throw error
@@ -123,7 +139,7 @@ internal class Pairing(password: ByteArray, private val client: Boolean = true) 
 }
 
 /** A minimal adb host: one command at a time. */
-internal class AdbConnection(plain: Socket, secure: (Socket) -> Socket) : Closeable {
+internal class AdbConnection(private val plain: Socket, secure: (Socket) -> Socket) : Closeable {
     private var socket = plain
     private var input = DataInputStream(plain.getInputStream())
     private var nextId = 1
@@ -142,7 +158,9 @@ internal class AdbConnection(plain: Socket, secure: (Socket) -> Socket) : Closea
     }
 
     /** Runs a command and returns its output and exit code. */
-    fun shell(command: String): ShellResult {
+    fun shell(command: String): ShellResult = LocalAdb.limited(plain) { run(command) }
+
+    private fun run(command: String): ShellResult {
         val id = nextId++
         // The plain shell service has no exit code of its own.
         send(OPEN, id, 0, "shell:($command) 2>&1; echo \"$EXIT\$?\"\u0000".toByteArray())

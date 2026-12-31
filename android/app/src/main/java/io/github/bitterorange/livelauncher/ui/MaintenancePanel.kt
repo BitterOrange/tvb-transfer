@@ -16,6 +16,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.core.widget.doAfterTextChanged
@@ -32,6 +33,7 @@ import io.github.bitterorange.livelauncher.config.ConfigProblem
 import io.github.bitterorange.livelauncher.config.StoredConfig
 import io.github.bitterorange.livelauncher.config.sameOriginAs
 import io.github.bitterorange.livelauncher.player.AudioPreference
+import io.github.bitterorange.livelauncher.home.HomeSetup
 import io.github.bitterorange.livelauncher.player.AudioTrack
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -114,10 +116,26 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
             row.addView(steps, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             content.addView(row)
             label(setup.url)
+            val message = label(setup.message)
+            follow(setup, message)
             button(R.string.home_developer) { openSystemSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }.requestFocus()
             button(R.string.home_about) { openSystemSettings(Settings.ACTION_DEVICE_INFO_SETTINGS) }
         }
         button(R.string.back) { showMenu() }
+    }
+
+    /** Keeps the page in step with its session, whose result matters even if the phone is offline. */
+    private fun follow(setup: HomeSetup, message: TextView) {
+        val current = visit
+        message.postDelayed({
+            if (visit != current) return@postDelayed
+            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                if (app.homeSetup !== setup) return@postDelayed showMenu()
+                if (!setup.isReachable) return@postDelayed showHome()
+                if (message.text != setup.message) message.text = setup.message
+            }
+            follow(setup, message)
+        }, 1_000)
     }
 
     private fun qrCode(text: String): Bitmap {

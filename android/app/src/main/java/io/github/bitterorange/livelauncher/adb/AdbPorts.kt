@@ -12,14 +12,15 @@ import java.util.concurrent.ConcurrentHashMap
  * Finds the changing ports of this device's wireless debugging. The pairing port
  * exists only while the system settings show a code.
  */
-internal class AdbPorts(context: Context, private val onChanged: () -> Unit) : Closeable {
+internal class AdbPorts(context: Context) : Closeable {
     private val manager = context.getSystemService(NsdManager::class.java)
     private val executor = context.mainExecutor
     private val pairingServices = Services("_adb-tls-pairing._tcp")
     private val connectServices = Services("_adb-tls-connect._tcp")
 
-    val pairing: Int? get() = pairingServices.port
-    val connect: Int? get() = connectServices.port
+    /** Usually one. An outdated or false announcement can add others, so try them all. */
+    val pairing: List<Int> get() = pairingServices.all
+    val connect: List<Int> get() = connectServices.all
 
     override fun close() {
         pairingServices.stop()
@@ -31,7 +32,7 @@ internal class AdbPorts(context: Context, private val onChanged: () -> Unit) : C
         private val watches = HashMap<String, NsdManager.ServiceInfoCallback>()
         private var stopped = false
 
-        val port: Int? get() = ports.values.firstOrNull()
+        val all: List<Int> get() = ports.values.distinct()
 
         init {
             manager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, null as android.net.Network?, executor, this)
@@ -53,11 +54,10 @@ internal class AdbPorts(context: Context, private val onChanged: () -> Unit) : C
                     if (stopped) return
                     // Other televisions and phones in this network are none of our business.
                     if (info.hostAddresses.any(::isOwn)) ports[name] = info.port else ports.remove(name)
-                    onChanged()
                 }
 
                 override fun onServiceLost() {
-                    if (ports.remove(name) != null) onChanged()
+                    ports.remove(name)
                 }
 
                 override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
@@ -72,7 +72,7 @@ internal class AdbPorts(context: Context, private val onChanged: () -> Unit) : C
 
         override fun onServiceLost(lost: NsdServiceInfo) {
             watches.remove(lost.serviceName)?.let { runCatching { manager.unregisterServiceInfoCallback(it) } }
-            if (ports.remove(lost.serviceName) != null) onChanged()
+            ports.remove(lost.serviceName)
         }
 
         override fun onDiscoveryStarted(type: String) = Unit
