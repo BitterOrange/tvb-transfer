@@ -293,3 +293,39 @@ func (c *systemdController) Status(options serviceOptions) error {
 	}
 	return err
 }
+
+// ResetFailed lifts the start limit that a crashing version ran into.
+func (c *systemdController) ResetFailed(options serviceOptions) {
+	_ = c.run("systemctl", "reset-failed", options.name)
+}
+
+// parseSystemdShow reads "systemctl show -p LoadState,ActiveState,ExecStart".
+// The unit generator refuses paths with spaces, so argv[] can be split.
+func parseSystemdShow(output string) (*installedService, error) {
+	properties := map[string]string{}
+	for _, line := range strings.Split(output, "\n") {
+		if key, value, found := strings.Cut(strings.TrimSpace(line), "="); found {
+			properties[key] = value
+		}
+	}
+	if properties["LoadState"] != "loaded" {
+		return nil, nil
+	}
+	service := &installedService{}
+	switch properties["ActiveState"] {
+	case "active", "activating", "reloading":
+		service.running = true
+	}
+	for _, part := range strings.Split(strings.Trim(properties["ExecStart"], "{} "), " ; ") {
+		if path, found := strings.CutPrefix(strings.TrimSpace(part), "path="); found {
+			service.exe = path
+		}
+		if command, found := strings.CutPrefix(strings.TrimSpace(part), "argv[]="); found {
+			service.config = configArgument(strings.Fields(command))
+		}
+	}
+	if service.exe == "" {
+		return nil, errors.New("cannot tell which program the systemd service runs")
+	}
+	return service, nil
+}

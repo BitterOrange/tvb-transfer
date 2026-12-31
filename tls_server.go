@@ -14,6 +14,8 @@ import (
 type tlsOptions struct {
 	enabled                       bool
 	certFile, keyFile, serverName string
+	autoRenew                     bool
+	dnsResolvers                  []string
 }
 
 func validTLSHostname(name string) bool {

@@ -182,3 +182,13 @@ func (c serviceCLI) parse(action string, args []string) (serviceOptions, error) 
 	}
 	return options, nil
 }
+
+// configArgument returns the value of -config in a service command line.
+func configArgument(command []string) string {
+	for i, argument := range command {
+		if (argument == "-config" || argument == "--config") && i+1 < len(command) {
+			return command[i+1]
+		}
+	}
+	return ""
+}

@@ -7,6 +7,11 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      version:
+        description: Version to embed in the server programs
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -71,6 +76,17 @@ jobs:
       - env:
           SKIP: ${{ matrix.skip }}
         run: go test -count=1 ${SKIP:+-skip "$SKIP"} ./...
+      # Installs, updates and rolls back a real service on this disposable runner.
+      - name: Update a system service
+        env:
+          TVB_SERVICE_TEST: "1"
+        run: |
+          elevate=()
+          if [[ $RUNNER_OS == Linux ]]; then
+            elevate=(sudo -E env "PATH=$PATH")
+          fi
+          "${elevate[@]}" go test -count=1 -v -run '^TestServiceUpdate$' . | tee service-test.log
+          grep -q -- '--- PASS: TestServiceUpdate' service-test.log
 
   server-build:
     name: Server · Build
@@ -84,7 +100,11 @@ jobs:
         with:
           go-version: 1.26.x
           check-latest: true
-      - run: go run ./tools/release
+      - env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          go run ./tools/release -version "$VERSION"
+          [[ $(dist/linux-amd64/tvb-transfer version) == "${VERSION:-dev}" ]]
       - name: Verify checksums
         working-directory: dist
         run: sha256sum --check --strict SHA256SUMS.txt
@@ -150,3 +170,15 @@ jobs:
             -alias throwaway -keyalg RSA -keysize 2048 -validity 1 -dname CN=throwaway
           ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease -PliveLauncher.version=1.2.3
       - run: .github/scripts/check-apk.sh android/app/build/outputs/apk/release/app-release.apk 1.2.3
+      - name: Test the release signature
+        env:
+          LIVE_LAUNCHER_KEYSTORE: ${{ runner.temp }}/throwaway.jks
+          LIVE_LAUNCHER_KEYSTORE_PASSWORD: throwaway
+          LIVE_LAUNCHER_KEY_ALIAS: throwaway
+        run: |
+          echo list > "$RUNNER_TEMP/list.txt"
+          java .github/scripts/SignFile.java "$RUNNER_TEMP/list.txt"
+          keytool -exportcert -rfc -keystore "$LIVE_LAUNCHER_KEYSTORE" -storepass throwaway -alias throwaway |
+            openssl x509 -pubkey -noout > "$RUNNER_TEMP/throwaway.pub"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/throwaway.pub" \
+            -signature "$RUNNER_TEMP/list.txt.sig" "$RUNNER_TEMP/list.txt"

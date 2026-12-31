@@ -60,6 +60,15 @@ func runSubcommand(args []string) (bool, error) {
 		return true, runTLSCheck(args[1:], os.Stdout)
 	case "service":
 		return true, runServiceCLI(args[1:], os.Stdout)
+	case "cert":
+		return true, runCertCLI(args[1:], os.Stdout)
+	case "check":
+		return true, runCheck(args[1:], os.Stdout)
+	case "update":
+		return true, runUpdateCLI(args[1:], os.Stdout)
+	case "version":
+		fmt.Println(version)
+		return true, nil
 	}
 	return false, nil
 }
@@ -146,12 +155,24 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 	if cfg.tls.enabled {
 		scheme = "https"
 	}
-	log.Printf("listening on %s://%s", scheme, cfg.listen)
+	log.Printf("version %s listening on %s://%s", version, scheme, cfg.listen)
 	if cfg.tls.enabled {
 		_, port, _ := net.SplitHostPort(cfg.listen)
 		log.Printf("HLS (local port): https://%s/hls/live.m3u8; use the mapped public port for external access", net.JoinHostPort(cfg.tls.serverName, port))
 	} else {
 		log.Printf("HLS: %s://%s/hls/live.m3u8", scheme, cfg.listen)
+	}
+	if cfg.tls.enabled && cfg.tls.autoRenew {
+		if certificates, err := newCertManager(cfg, false); err == nil {
+			handler.certificates = certificates
+			go certificates.loop(ctx)
+		}
+	}
+	// Only a notice is given; nothing is ever installed without "update".
+	if version != developmentVersion {
+		releases := newReleaseClient(proxyURL)
+		handler.releases = releases
+		go releases.watch(ctx)
 	}
 	log.Printf("HTTPS=%t authentication=%t", cfg.tls.enabled, cfg.auth.enabled)
 	log.Printf("proxy=%s://%s quality=%s max_bandwidth=%d live_delay=%s cache=%dMiB connections=%d prefetch=%d",
@@ -191,6 +212,38 @@ func runUsersCLI(args []string) error {
 		return err
 	}
 	return runUserCommand(flags.Args(), cfg.auth.usersFile, os.Stdin, os.Stdout)
+}
+
+// runCheck validates everything the relay needs to start: configuration,
+// certificate and accounts. "update" runs it with the new program first.
+func runCheck(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("tvb-transfer check", flag.ContinueOnError)
+	path := flags.String("config", "", "config file; defaults to config.json next to the program")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("check: unexpected arguments %q", flags.Args())
+	}
+	var configArgs []string
+	if *path != "" {
+		configArgs = []string{"-config", *path}
+	}
+	cfg, _, _, err := parseConfig(configArgs)
+	if err != nil {
+		return err
+	}
+	if _, err := newServerTLS(cfg.tls); err != nil {
+		return err
+	}
+	if _, err := newAuthenticator(cfg.auth); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "configuration, certificate and accounts are valid")
+	return nil
 }
 
 func runTLSCheck(args []string, out io.Writer) error {

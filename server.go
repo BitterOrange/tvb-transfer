@@ -26,6 +26,8 @@ type relay struct {
 	resolver        *SourceResolver
 	fetch           *fetcher
 	guard           *clientGuard // nil without the public listener
+	certificates    *certManager // nil when the program does not renew the certificate
+	releases        *releaseClient
 	cfg             config
 	secret          [32]byte
 	prefetchQueue   chan *url.URL
@@ -142,6 +144,15 @@ func (r *relay) stats() map[string]any {
 	result["source"] = r.resolver.stats()
 	if r.guard != nil {
 		result["rejected_clients"] = r.guard.stats()
+	}
+	result["version"] = version
+	if r.certificates != nil {
+		result["certificate"] = r.certificates.stats()
+	}
+	if r.releases != nil {
+		if newer := r.releases.available(); newer != "" {
+			result["update_available"] = newer
+		}
 	}
 	return result
 }

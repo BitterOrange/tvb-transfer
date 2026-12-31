@@ -16,6 +16,11 @@ import (
 	"time"
 )
 
+const (
+	placeholderServerName = "tvb.example.com"
+	defaultDNSResolvers   = "223.5.5.5:53"
+)
+
 type config struct {
 	listen       string
 	proxy        string
@@ -30,6 +35,7 @@ type config struct {
 	concurrency  int
 	prefetch     int
 	configPath   string
+	baseDir      string // relative paths and certificate state live here
 	tls          tlsOptions
 	auth         authOptions
 }
@@ -39,6 +45,9 @@ type tlsFileConfig struct {
 	CertFile   string `json:"cert_file"`
 	KeyFile    string `json:"key_file"`
 	ServerName string `json:"server_name"`
+	// AutoRenew only takes effect once "cert setup" stored credentials.
+	AutoRenew    bool   `json:"auto_renew"`
+	DNSResolvers string `json:"dns_resolvers"`
 }
 
 type authFileConfig struct {
@@ -72,7 +81,8 @@ func defaultFileConfig() fileConfig {
 	return fileConfig{ListenHost: "0.0.0.0", ListenPort: 18080,
 		Proxy: "http://127.0.0.1:7897", Page: defaultPageURL, Quality: "720p",
 		LiveDelay: "30s", CacheMB: 64, Timeout: "30s", Retries: 2, Connections: 6, Prefetch: 4,
-		TLS:  tlsFileConfig{Enabled: true, CertFile: ".certs/fullchain.pem", KeyFile: ".certs/privkey.pem", ServerName: "tvb.example.com"},
+		TLS: tlsFileConfig{Enabled: true, CertFile: ".certs/fullchain.pem", KeyFile: ".certs/privkey.pem", ServerName: placeholderServerName,
+			AutoRenew: true, DNSResolvers: defaultDNSResolvers},
 		Auth: authFileConfig{Enabled: true, UsersFile: ".users.json"}}
 }
 
@@ -127,6 +137,7 @@ func parseConfigAt(args []string, executable, cwd string) (config, bool, int, er
 	if configPath != "" {
 		baseDirectory = filepath.Dir(configPath)
 	}
+	cfg.baseDir = baseDirectory
 	resolve := func(path string) string {
 		if filepath.IsAbs(path) {
 			return filepath.Clean(path)
@@ -278,7 +289,11 @@ func validateConfig(values fileConfig, probeSegments int) (cfg config, err error
 	}
 	cfg.listen = net.JoinHostPort(host, strconv.Itoa(port))
 	cfg.proxy, cfg.page, cfg.source = values.Proxy, values.Page, values.Source
-	cfg.tls = tlsOptions{enabled: values.TLS.Enabled, certFile: values.TLS.CertFile, keyFile: values.TLS.KeyFile, serverName: strings.ToLower(strings.TrimSuffix(values.TLS.ServerName, "."))}
+	cfg.tls = tlsOptions{enabled: values.TLS.Enabled, certFile: values.TLS.CertFile, keyFile: values.TLS.KeyFile, serverName: strings.ToLower(strings.TrimSuffix(values.TLS.ServerName, ".")), autoRenew: values.TLS.AutoRenew}
+	cfg.tls.dnsResolvers, err = parseDNSResolvers(values.TLS.DNSResolvers)
+	if err != nil {
+		return cfg, err
+	}
 	cfg.auth = authOptions{enabled: values.Auth.Enabled, usersFile: values.Auth.UsersFile}
 	if cfg.auth.enabled && !cfg.tls.enabled {
 		return cfg, errors.New("auth.enabled requires tls.enabled; Basic credentials must not be served over plaintext HTTP")
@@ -336,6 +351,24 @@ func validateConfig(values fileConfig, probeSegments int) (cfg config, err error
 	}
 	cfg.cacheBytes = values.CacheMB << 20
 	return cfg, err
+}
+
+// parseDNSResolvers splits a comma-separated list; the port defaults to 53.
+func parseDNSResolvers(list string) ([]string, error) {
+	var resolvers []string
+	for _, entry := range strings.Split(list, ",") {
+		entry = strings.TrimSpace(entry)
+		host, port, err := net.SplitHostPort(entry)
+		if err != nil {
+			host, port = strings.Trim(entry, "[]"), "53"
+		}
+		number, err := strconv.Atoi(port)
+		if net.ParseIP(host) == nil || err != nil || number < 1 || number > 65535 {
+			return nil, errors.New("tls.dns_resolvers must be a comma-separated list of IP or IP:port, for example 223.5.5.5:53")
+		}
+		resolvers = append(resolvers, net.JoinHostPort(host, port))
+	}
+	return resolvers, nil
 }
 
 func normalizeBindHost(host string) (string, error) {

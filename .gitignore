@@ -7,6 +7,8 @@
 *.log
 logs/
 dist/
+/tvb-transfer.old
+.update-*/
 lego
 lego.exe
 

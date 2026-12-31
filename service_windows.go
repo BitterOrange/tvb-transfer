@@ -356,3 +356,34 @@ func windowsStateName(state svc.State) string {
 		return fmt.Sprintf("state %d", state)
 	}
 }
+
+// findInstalledService returns nil if the service does not exist.
+func findInstalledService(name string) (*installedService, error) {
+	m, err := connectSCM()
+	if err != nil {
+		return nil, err
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(name)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open service %s: %w", name, err)
+	}
+	defer s.Close()
+	config, err := s.Config()
+	if err != nil {
+		return nil, fmt.Errorf("read service %s: %w", name, err)
+	}
+	command, err := windows.DecomposeCommandLine(config.BinaryPathName)
+	if err != nil || len(command) == 0 {
+		return nil, fmt.Errorf("cannot tell which program service %s runs", name)
+	}
+	status, err := s.Query()
+	if err != nil {
+		return nil, fmt.Errorf("query service %s: %w", name, err)
+	}
+	return &installedService{exe: command[0], config: configArgument(command),
+		running: status.State != svc.Stopped && status.State != svc.StopPending}, nil
+}
