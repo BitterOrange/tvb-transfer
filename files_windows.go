@@ -2,6 +2,9 @@ package main
 
 import (
 	"errors"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -44,6 +47,15 @@ func lockFile(path string) (unlock func(), err error) {
 }
 
 func checkFileOwner(string) error { return nil }
+
+// holdSignals keeps a critical section running after Ctrl+C. On Windows an
+// ignored Ctrl+C still ends the process, so it is caught and dropped. Closing
+// the window ends the process within seconds regardless.
+func holdSignals() (release func()) {
+	dropped := make(chan os.Signal, 1)
+	signal.Notify(dropped, os.Interrupt, syscall.SIGTERM)
+	return func() { signal.Stop(dropped) }
+}
 
 // copyOwner does nothing: the new file inherits the directory's permissions.
 func copyOwner(string, string) error { return nil }

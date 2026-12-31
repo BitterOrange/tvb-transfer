@@ -51,13 +51,13 @@ sudo -u tvb ./tvb-transfer cert setup
 
 它会依次：
 
-1. 提示输入 AccessKey ID 和 Secret。输入不显示，也不会进入命令历史，保存在 `.secrets/`。
+1. 提示输入 AccessKey ID 和 Secret。输入不显示，也不会进入命令历史。程序先创建并删除一条临时 TXT 记录来检查凭据，有效才保存到 `.secrets/`。
 2. 显示 [Let's Encrypt 订户协议](https://letsencrypt.org/repository/)的地址，阅读并同意后输入 `yes`。
 3. 签发证书并写到 `config.json` 指定的位置，默认是 `.certs/`。等待 DNS 生效可能需要几分钟。
 
 已经完成的步骤会自动跳过，可以重复运行。`.secrets/` 中的凭据是明文，靠目录权限保护：Windows 只允许当前用户、SYSTEM 和管理员访问，Linux 为 `0700`/`0600`。不要把 `.secrets/`、`.acme/` 或私钥发到聊天或加入发布包。
 
-更换 AccessKey：运行 `cert setup -replace-credentials`，再运行 `cert renew -force` 确认能成功续期，然后停用旧 AccessKey。
+更换 AccessKey：运行 `cert setup -replace-credentials`。新凭据通过检查才会替换旧的；完成后即可停用旧 AccessKey。
 
 ## 自动续期
 
@@ -141,7 +141,7 @@ $env:HTTPS_PROXY = 'http://127.0.0.1:7897'
 ### 其他
 
 - 修改域名：改 `tls.server_name` 和 DNS，运行 `cert setup`，再重启服务。
-- 证书已过期导致服务无法启动：运行 `cert renew`，成功后再启动服务。
+- 证书已过期（例如电脑长期关机）：设置过自动续期的服务仍会启动，并立即申请新证书，成功前拒绝所有连接。没有设置过时服务不能启动，运行 `cert setup` 后再启动。
 - 检查证书与私钥是否匹配：`tls-check -cert .certs/fullchain.pem -key .certs/privkey.pem -server-name tvb.example.com`。检查全部配置：`check`。
 - 播放器报域名错误时，确认使用证书对应的域名，而不是 IP 或其他域名。
 - 更换安装目录时，一并移动 `.secrets/`、`.acme/` 和 `.certs/`。

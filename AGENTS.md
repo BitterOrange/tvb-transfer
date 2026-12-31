@@ -40,7 +40,7 @@
 - **guard**：每 IP 与总连接数上限（为可信来源预留名额），名额满时断开最早的未登录连接，绝不断开已登录的，也不为陌生来源断开可信来源；关闭认证时只拒绝新连接；TLS 握手失败只计数，每 5 分钟汇总一行日志，含来源 IP，不含用户名。
 - **tls**：最低 TLS 1.2；SNI 必须存在且等于 `tls.server_name`（配置为 IP 时可以没有）；约每 5 秒在新握手时尝试重载 PEM，失败时保留上一对有效证书，过期证书绝不继续提供。
 - **service**：`tvb-transfer service install|uninstall|start|stop|restart|status|print-unit`。Windows：LocalSystem、自动（延迟启动）、恢复策略 5s/10s/30s、日志 `logs\<name>.log`（10 MiB 轮转 3 份）+ 事件日志；启动在证书加载和端口绑定后才报告 Running。Linux：生成加固的 systemd unit（`ProtectSystem=strict`，只有配置目录可写，`Restart=on-failure`），日志走 journald；默认用 `$SUDO_USER`，root 必须显式 `-user root`。
-- **证书续期**：`tvb-transfer cert setup|renew|status`，内置 lego v5 库 + AliDNS DNS-01。服务内每 12 小时左右检查一次，失败只记日志，绝不影响播放。凭据在 `.secrets/`，ACME 账号和证书状态按 lego 的目录格式存在 `.acme/`，部署到 `tls.cert_file`/`tls.key_file`。旧脚本 `issue-renew-cert.ps1` / `.sh` 使用相同的目录和锁文件，两者必须能以任意顺序运行；续期后必须同时更新 `.acme/certificates/`，否则旧脚本会把旧证书部署回来。
+- **证书续期**：`tvb-transfer cert setup|renew|status`，内置 lego v5 库 + AliDNS DNS-01。服务内每 12 小时左右检查一次，失败只记日志，绝不影响播放。启动时证书无效但已设置续期的，照常启动、拒绝所有连接并立即续期，绝不回退为明文。凭据在 `.secrets/`，ACME 账号和证书状态按 lego 的目录格式存在 `.acme/`，部署到 `tls.cert_file`/`tls.key_file`。旧脚本 `issue-renew-cert.ps1` / `.sh` 使用相同的目录和锁文件，两者必须能以任意顺序运行；续期后必须同时更新 `.acme/certificates/`，否则旧脚本会把旧证书部署回来。
 - **升级**：`tvb-transfer update` 经代理下载 Release，验签、核对校验值，用新程序执行 `version` 和 `check -config`，再停止服务、替换、启动并持续探测 `/healthz`，失败则换回旧程序。默认只提示新版本，不自动升级。**已安装的旧版本依赖以下约定，修改会使它们无法升级**：资产名 `SHA256SUMS.txt`、`SHA256SUMS.txt.sig`、`tvb-transfer-<os>-<arch>.tar.gz|.zip`，包内路径 `tvb-transfer-<os>-<arch>/tvb-transfer[.exe]`，子命令 `version` 和 `check -config`，签名密钥 `release-key.pub`（即 TV app 的签名密钥）。
 
 ### 文件职责表

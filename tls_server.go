@@ -72,11 +72,14 @@ func newServerTLS(options tlsOptions) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	loader := &certificateLoader{options: options, certificate: pair, checked: time.Now()}
+	return tlsConfig(&certificateLoader{options: options, certificate: pair, checked: time.Now()}), nil
+}
+
+func tlsConfig(loader *certificateLoader) *tls.Config {
 	return &tls.Config{
 		MinVersion:     tls.VersionTLS12,
 		GetCertificate: loader.getCertificate,
-	}, nil
+	}
 }
 
 // Renewal may replace the PEM files at different instants. Keep the previous

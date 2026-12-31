@@ -457,3 +457,67 @@ func TestAliDNSProviderAcceptsStoredCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCertSetupFinishesUnregisteredAccount(t *testing.T) {
+	t.Parallel()
+	manager, server, _ := newTestCertManager(t)
+	mustSetUp(t, manager)
+	accountFile, _ := manager.accountFiles()
+	if err := os.Remove(accountFile); err != nil {
+		t.Fatal(err)
+	}
+	server.registered = false // lego was interrupted before it registered
+	if err := manager.setup(t.Context(), certOptions{}, answers(nil, "yes"), &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if server.accounts != 2 {
+		t.Fatalf("accounts=%d", server.accounts)
+	}
+	if user, err := manager.loadAccount(); err != nil || !user.registered() {
+		t.Fatalf("%+v %v", user, err)
+	}
+}
+
+func TestCertSetupKeepsWorkingCredentials(t *testing.T) {
+	t.Parallel()
+	manager, _, dns := newTestCertManager(t)
+	mustSetUp(t, manager)
+	dns.err = errors.New("InvalidAccessKeyId: typo-id")
+	err := manager.setup(t.Context(), certOptions{replaceKeys: true}, answers([]string{"typo-id", "typo-secret"}, "yes"), &bytes.Buffer{})
+	if err == nil || strings.Contains(err.Error(), "typo-id") {
+		t.Fatalf("err=%v", err)
+	}
+	if stored, err := manager.loadCredentials(); err != nil || stored.id != "test-id" {
+		t.Fatal("working credentials were replaced")
+	}
+}
+
+func TestExpiredCertificateIsRenewedAfterStart(t *testing.T) {
+	t.Parallel()
+	manager, _, _ := newTestCertManager(t)
+	mustSetUp(t, manager)
+	for _, file := range []string{manager.certFile, manager.stateFile(".crt")} {
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !manager.setUp() {
+		t.Fatal("not recognized as set up")
+	}
+	loader := &certificateLoader{options: manager.options(manager.certFile, manager.keyFile)}
+	if _, err := loader.getCertificate(nil); err == nil {
+		t.Fatal("served without a certificate")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go manager.loop(ctx)
+	for deadline := time.Now().Add(20 * time.Second); manager.current() == nil; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the loop did not renew at once")
+		}
+	}
+	loader.checked = time.Time{}
+	if _, err := loader.getCertificate(nil); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -109,9 +109,19 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 	if probe {
 		return handler.probe(ctx, probeSegments, os.Stdout)
 	}
+	var certificates *certManager
+	if cfg.tls.enabled && cfg.tls.autoRenew {
+		certificates, _ = newCertManager(cfg, false) // nil for names that cannot be renewed
+	}
 	serverTLS, err := newServerTLS(cfg.tls)
+	if err != nil && certificates != nil && certificates.setUp() {
+		// The computer may have been off until the certificate expired. Start
+		// without one, refusing all connections, so that it can be renewed.
+		log.Printf("%v; requesting a new certificate, connections are refused until then", err)
+		serverTLS, err = tlsConfig(&certificateLoader{options: cfg.tls}), nil
+	}
 	if err != nil {
-		return err
+		return fmt.Errorf(`%w (to issue or renew the certificate, run "tvb-transfer cert setup")`, err)
 	}
 	authenticator, err := newAuthenticator(cfg.auth)
 	if err != nil {
@@ -162,11 +172,9 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 	} else {
 		log.Printf("HLS: %s://%s/hls/live.m3u8", scheme, cfg.listen)
 	}
-	if cfg.tls.enabled && cfg.tls.autoRenew {
-		if certificates, err := newCertManager(cfg, false); err == nil {
-			handler.certificates = certificates
-			go certificates.loop(ctx)
-		}
+	if certificates != nil {
+		handler.certificates = certificates
+		go certificates.loop(ctx)
 	}
 	// Only a notice is given; nothing is ever installed without "update".
 	if version != developmentVersion {

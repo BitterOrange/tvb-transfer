@@ -152,6 +152,10 @@ func (m *certManager) setup(ctx context.Context, options certOptions, prompt cer
 		if credentials.id == "" || credentials.secret == "" {
 			return errors.New("both values are required; nothing was saved")
 		}
+		fmt.Fprintln(out, "Testing them with a temporary DNS record...")
+		if err := m.testCredentials(ctx, credentials); err != nil {
+			return fmt.Errorf("the credentials do not work, nothing was saved: %w", err)
+		}
 		if err := m.saveCredentials(credentials); err != nil {
 			return fmt.Errorf("save credentials: %w", err)
 		}

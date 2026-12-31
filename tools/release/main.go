@@ -106,7 +106,7 @@ func build(root, goExecutable, version string) error {
 		if err := validateBinary(binaryPath, platform); err != nil {
 			return fmt.Errorf("validate %s: %w", name, err)
 		}
-		if err := checkNotices(binaryPath, string(notices)); err != nil {
+		if err := checkNotices(binaryPath, strings.ReplaceAll(string(notices), "\r\n", "\n")); err != nil {
 			return err
 		}
 		files, err := releaseFiles(root, directory, platform)

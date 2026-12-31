@@ -269,8 +269,9 @@ func TestUpdateRejectsBadReleasesBeforeStopping(t *testing.T) {
 			r.runNew = func(context.Context, string, ...string) (string, error) { return "1.1.0\n", nil }
 		}, nil},
 		"config rejected": {func(r *updateRig) {
-			r.runNew = func(_ context.Context, _ string, args ...string) (string, error) {
-				if args[0] == "check" {
+			r.runNew = func(_ context.Context, program string, args ...string) (string, error) {
+				// Only the new program rejects it.
+				if args[0] == "check" && program != r.exe {
 					return "certificate expired", errors.New("exit status 1")
 				}
 				return "1.3.0\n", nil
@@ -367,4 +368,37 @@ func TestCheckLocalRelayRequiresStableAnswers(t *testing.T) {
 	if err := checkLocalRelay(ctx, cfg); err == nil {
 		t.Fatal("a failing relay was accepted")
 	}
+}
+
+func TestUpdateRepairsRelayThatIsAlreadyDown(t *testing.T) {
+	reject := func(_ context.Context, _ string, args ...string) (string, error) {
+		if args[0] == "check" {
+			return "certificate expired", errors.New("exit status 1")
+		}
+		return "1.3.0\n", nil
+	}
+	rig := newUpdateRig(t, "linux")
+	rig.runNew = reject
+	if err := rig.install(t.Context(), "1.3.0"); err != nil {
+		t.Fatal(err)
+	}
+	rig.expect(t, "new", "healthy", "stop", "start new")
+
+	// A working relay must not be restarted into a configuration that fails.
+	rig = newUpdateRig(t, "linux")
+	rig.runNew, rig.loaded = reject, "old"
+	if err := rig.install(t.Context(), "1.3.0"); err == nil {
+		t.Fatal("accepted")
+	}
+	rig.expect(t, "old", "healthy")
+}
+
+func TestUpdateFailedRollbackNamesTheRightRemedy(t *testing.T) {
+	rig := newUpdateRig(t, "linux")
+	rig.healthy = func(context.Context) error { return errors.New("port taken") }
+	err := rig.install(t.Context(), "1.3.0")
+	if err == nil || !strings.Contains(err.Error(), "back in place") || strings.Contains(err.Error(), "rename") {
+		t.Fatalf("err=%v", err)
+	}
+	rig.expect(t, "old", "version", "check", "stop", "start new", "stop", "stop", "start old")
 }

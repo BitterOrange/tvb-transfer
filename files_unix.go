@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"os/user"
 	"strconv"
 	"syscall"
@@ -48,6 +49,14 @@ func checkFileOwner(directory string) error {
 		name = owner.Username
 	}
 	return fmt.Errorf("%s belongs to user %s; run this command as that user: sudo -u '%s' ./tvb-transfer cert ...", directory, name, name)
+}
+
+// holdSignals keeps a critical section running when the terminal closes. The
+// signals are ignored, not caught, so that systemctl inherits this.
+func holdSignals() (release func()) {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE}
+	signal.Ignore(signals...)
+	return func() { signal.Reset(signals...) }
 }
 
 // copyOwner gives a replaced program the owner and mode of the old one.

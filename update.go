@@ -181,11 +181,20 @@ func (u *updater) install(ctx context.Context, target string) error {
 	if strings.TrimSpace(reported) != target {
 		return fmt.Errorf("the download contains version %q instead of %s; nothing was changed", strings.TrimSpace(reported), target)
 	}
+	broken := false
 	if u.config != "" {
-		if output, err := u.runNew(ctx, fresh, "check", "-config", u.config); err != nil {
-			return fmt.Errorf("the new version does not accept the current configuration, certificate or accounts; nothing was changed: %w\n%s", err, output)
+		output, err := u.runNew(ctx, fresh, "check", "-config", u.config)
+		if err != nil {
+			// A relay that was already down, for example with an expired
+			// certificate, may need exactly this update. A working one does not.
+			if _, oldErr := u.runNew(ctx, u.exe, "check", "-config", u.config); oldErr == nil || u.service != nil && u.service.running && u.healthy(ctx) == nil {
+				return fmt.Errorf("the new version does not accept the current configuration, certificate or accounts; nothing was changed: %w\n%s", err, output)
+			}
+			broken = true
+			fmt.Fprintf(u.out, "The relay is already not working, so this update continues without a way back:\n%s\n", strings.TrimSpace(output))
+		} else {
+			fmt.Fprintln(u.out, "The new version accepts the current configuration.")
 		}
-		fmt.Fprintln(u.out, "The new version accepts the current configuration.")
 	}
 	if err := copyOwner(u.exe, fresh); err != nil {
 		return fmt.Errorf("prepare the update: %w", err)
@@ -199,13 +208,13 @@ func (u *updater) install(ctx context.Context, target string) error {
 	}
 
 	// From here on an interrupted terminal must not leave a half-done update.
-	signal.Ignore(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Reset(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer holdSignals()()
 	ctx = context.WithoutCancel(ctx)
 
 	options := serviceOptions{name: u.name}
 	restart := u.service != nil && u.service.running
 	if restart {
+		fmt.Fprintln(u.out, "Restarting the service. This can take two minutes; do not close this window.")
 		if err := u.control.Stop(options); err != nil {
 			startErr := u.control.Start(options)
 			return errors.Join(fmt.Errorf("nothing was changed: %w", err), startErr)
@@ -222,7 +231,15 @@ func (u *updater) install(ctx context.Context, target string) error {
 		fmt.Fprintln(u.out, "The relay was not running as a service; start or restart it yourself.")
 		return nil
 	}
-	if err = u.control.Start(options); err == nil {
+	err = u.control.Start(options)
+	if broken {
+		if err != nil {
+			return fmt.Errorf("version %s is installed, but the service still does not start: %w", target, err)
+		}
+		fmt.Fprintf(u.out, "Version %s is installed. Fix the problem above; for the certificate, run \"tvb-transfer cert renew\".\n", target)
+		return nil
+	}
+	if err == nil {
 		err = u.healthy(ctx)
 	}
 	if err == nil {
@@ -231,6 +248,9 @@ func (u *updater) install(ctx context.Context, target string) error {
 	}
 	fmt.Fprintf(u.out, "Version %s did not start correctly: %v\nPutting the old version back...\n", target, err)
 	if rollbackErr := u.rollback(ctx, staging, old, options); rollbackErr != nil {
+		if _, statErr := os.Stat(old); errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("version %s failed (%w); the old program is back in place, but the service does not run correctly: %w; check the log, then run \"tvb-transfer service start\"", target, err, rollbackErr)
+		}
 		return fmt.Errorf("version %s failed (%w) and the old version could not be restored: %w; stop the service, rename %s to %s and start it", target, err, rollbackErr, old, u.exe)
 	}
 	return fmt.Errorf("version %s did not start correctly; the old version is running again: %w", target, err)

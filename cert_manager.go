@@ -202,6 +202,9 @@ type acmeUser struct {
 func (u *acmeUser) GetEmail() string                       { return u.Email }
 func (u *acmeUser) GetRegistration() *acme.ExtendedAccount { return u.Registration }
 func (u *acmeUser) GetPrivateKey() crypto.Signer           { return u.key }
+func (u *acmeUser) registered() bool {
+	return u.Registration != nil && u.Registration.Location != ""
+}
 
 func (m *certManager) accountFiles() (account, key string) {
 	host := m.directory
@@ -258,19 +261,59 @@ func (m *certManager) acmeClient(user *acmeUser) (*lego.Client, error) {
 	return client, nil
 }
 
-// register creates the ACME account after agree accepted the terms.
-func (m *certManager) register(ctx context.Context, agree func(termsURL string) error) error {
-	if _, err := m.loadAccount(); !errors.Is(err, errCertNotSetUp) {
-		return err
+// setUp reports whether renewals have what they need.
+func (m *certManager) setUp() bool {
+	_, credentialsErr := m.loadCredentials()
+	_, accountErr := m.loadAccount()
+	return credentialsErr == nil && accountErr == nil
+}
+
+// testCredentials creates and deletes a TXT record. Otherwise a typing error
+// would go unnoticed until the next renewal, weeks later.
+func (m *certManager) testCredentials(ctx context.Context, credentials certCredentials) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	provider, _, err := m.newProvider(credentials)
+	if err == nil {
+		err = provider.Present(ctx, m.domain, "test", "tvb-transfer-credential-test")
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err == nil {
+		err = provider.CleanUp(ctx, m.domain, "test", "tvb-transfer-credential-test")
+	}
+	if err != nil {
+		return errors.New(credentials.redact(err.Error()))
+	}
+	return nil
+}
+
+// register creates the ACME account after agree accepted the terms. It keeps
+// an existing account, and finishes one that lego left unregistered.
+func (m *certManager) register(ctx context.Context, agree func(termsURL string) error) error {
+	user, err := m.loadAccount()
+	if err == nil && user.registered() {
+		return nil
+	}
+	existing := err == nil
+	if errors.Is(err, errCertNotSetUp) {
+		var key *ecdsa.PrivateKey
+		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		user = &acmeUser{ID: acmeAccountID, KeyType: certcrypto.EC256, Server: m.directory, key: key}
+	}
 	if err != nil {
 		return err
 	}
-	user := &acmeUser{ID: acmeAccountID, KeyType: certcrypto.EC256, Server: m.directory, key: key}
 	client, err := m.acmeClient(user)
 	if err != nil {
 		return err
+	}
+	if existing {
+		user.Registration, err = client.Registration.ResolveAccountByKey(ctx)
+		if err == nil {
+			return m.saveAccount(user)
+		}
+		if !strings.Contains(err.Error(), "accountDoesNotExist") {
+			return fmt.Errorf("look up the ACME account: %w", err)
+		}
 	}
 	if err := agree(client.GetServerMetadata().TermsOfService); err != nil {
 		return err
@@ -286,7 +329,7 @@ func (m *certManager) register(ctx context.Context, agree func(termsURL string) 
 	if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(keyFile, certcrypto.PEMEncode(key)); err != nil {
+	if err := writeFileAtomic(keyFile, certcrypto.PEMEncode(user.key)); err != nil {
 		return err
 	}
 	return m.saveAccount(user)
@@ -384,7 +427,7 @@ func (m *certManager) issue(ctx context.Context, user *acmeUser, credentials cer
 	if err != nil {
 		return err
 	}
-	if user.Registration == nil || user.Registration.Location == "" {
+	if !user.registered() {
 		user.Registration, err = client.Registration.ResolveAccountByKey(ctx)
 		if err != nil {
 			return fmt.Errorf("look up the ACME account: %w", err)
@@ -471,6 +514,9 @@ func (m *certManager) record(deployed bool, err error) {
 // continues with the current certificate.
 func (m *certManager) loop(ctx context.Context) {
 	delay := time.Minute + mathrand.N(2*time.Minute)
+	if m.current() == nil {
+		delay = 0 // nothing can be played until there is a certificate
+	}
 	warned := false
 	for {
 		select {
