@@ -38,7 +38,7 @@ keytool -genkeypair -v -keystore ~/keys/live-launcher.jks -alias live-launcher -
 ./gradlew :app:assembleRelease "-PliveLauncher.version=1.2.3"
 ```
 
-输出为 `app/build/outputs/apk/release/app-release.apk`。未配置签名时构建会失败，不会退回 debug 签名。**keystore 和密码至少备份两处**：丢失后无法升级，只能先恢复原生桌面再卸载重装。
+输出为 `app/build/outputs/apk/release/app-release.apk`。未配置签名时构建会失败，不会退回 debug 签名。**keystore 和密码至少备份两处**：丢失后无法升级，只能先恢复原生桌面再卸载重装。服务端的 `tvb-transfer update` 也只信任这把密钥签名的版本，更换密钥需同时更新仓库中的 `release-key.pub`，已安装的服务端则要手动升级一次。
 
 版本号由 `-PliveLauncher.version` 指定（省略时为 `1.0.0`），`versionCode` 自动换算为"主 × 1000000 + 次 × 1000 + 修订"。新版本必须大于电视上已装的版本，否则无法覆盖安装。
 

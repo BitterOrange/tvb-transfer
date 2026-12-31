@@ -6,7 +6,7 @@ Go 实现的 HTTPS/HLS 转发服务。官方接口、音视频清单、分片及
 
 ## 独立发布包
 
-正式版本在 [Releases](https://github.com/BitterOrange/tvb-transfer/releases) 页面下载，包含下列服务端压缩包、电视桌面 app `live-launcher.apk` 和 `SHA256SUMS.txt`。从源码构建时，服务端文件输出到 `dist/`：
+正式版本在 [Releases](https://github.com/BitterOrange/tvb-transfer/releases) 页面下载，包含下列服务端压缩包、电视桌面 app `live-launcher.apk`、`SHA256SUMS.txt` 及其签名 `SHA256SUMS.txt.sig`。从源码构建时，服务端文件输出到 `dist/`：
 
 | 文件 | 平台 |
 | --- | --- |
@@ -15,7 +15,7 @@ Go 实现的 HTTPS/HLS 转发服务。官方接口、音视频清单、分片及
 | `dist/tvb-transfer-linux-arm64.tar.gz` | Linux ARM64 |
 | `dist/SHA256SUMS.txt` | 程序和压缩包校验值 |
 
-解压后程序与 `config.json` 位于同一目录。发布包中的 `config.json` 由仓库的 `config.example.json` 生成，首次使用需把 `tls.server_name` 改成自己的域名；**升级时不要用它覆盖已有的 `config.json`**。Linux 包另含 `deploy/systemd/` 下的续期 timer 模板。转发服务无需安装 Go、FFmpeg 或额外 DLL；证书签发和定时续期另用 lego v5，播放时不依赖该进程。完成下面的首次配置后，可先在前台运行验证，再[安装为系统服务](#安装为系统服务)：
+解压后程序与 `config.json` 位于同一目录。发布包中的 `config.json` 由仓库的 `config.example.json` 生成，首次使用需把 `tls.server_name` 改成自己的域名。Linux 包另含 `deploy/systemd/` 下的旧版续期 timer 模板。转发服务无需安装 Go、FFmpeg、lego 或额外 DLL，证书由程序自己签发和续期；以后[用一条命令升级](#升级)。完成下面的首次配置后，可先在前台运行验证，再[安装为系统服务](#安装为系统服务)：
 
 ```powershell
 .\tvb-transfer.exe
@@ -35,7 +35,13 @@ Copy-Item config.example.json config.json   # Linux: cp config.example.json conf
 
 然后把 `config.json` 中 `tls.server_name` 改成自己的播放域名。证书脚本默认从这里读取域名，值仍为占位符 `tvb.example.com` 时会拒绝运行。
 
-再按照 [CERTIFICATES.md](CERTIFICATES.md) 下载官方 lego v5、配置阿里云专用 RAM 凭据、签发 Let's Encrypt 证书，并用 `-Mode schedule`（Linux：`--mode schedule`）注册每天两次的续期任务。DNS-01 不需要另外开放公网 80/443，原有 TCP 8443 → 18080 映射保持有效。
+再按照 [CERTIFICATES.md](CERTIFICATES.md) 准备阿里云专用 RAM 凭据，然后运行一次：
+
+```powershell
+.\tvb-transfer.exe cert setup
+```
+
+按提示输入凭据、确认 Let's Encrypt 协议，程序随即签发证书。之后服务运行时每天自动检查两次并续期，不需要 lego、脚本或计划任务。DNS-01 不需要另外开放公网 80/443，原有 TCP 8443 → 18080 映射保持有效。
 
 在本机交互终端创建播放账号（`viewer` 可换成自己的用户名）：
 
@@ -80,27 +86,17 @@ Set-Location D:\tvb-transfer
 .\tvb-transfer.exe service install
 .\enable-public-access.ps1
 .\tvb-transfer.exe service status
-.\issue-renew-cert.ps1 -Mode schedule -LegoPath .\lego.exe
 ```
 
-- 服务以 LocalSystem 运行，启动类型为“自动（延迟启动）”；异常退出后由服务恢复策略依次在 5 秒、10 秒、30 秒后自动重启。证书脚本设置的 `.certs/` ACL 已包含 SYSTEM，服务可直接读取。
+- 服务以 LocalSystem 运行，启动类型为“自动（延迟启动）”；异常退出后由服务恢复策略依次在 5 秒、10 秒、30 秒后自动重启。程序创建的 `.certs/`、`.secrets/`、`.acme/` 只允许当前用户、SYSTEM 和管理员访问，服务可直接读写。
 - 日志写入程序目录的 `logs\tvb-transfer.log`，单个文件约 10 MiB 后轮转为 `tvb-transfer.1.log` … `tvb-transfer.3.log`。服务无法启动时也可在“事件查看器 → Windows 日志 → 应用程序”中查看来源为 `tvb-transfer` 的事件。
 - `enable-public-access.ps1` 只放行 `config.json` 中 `listen_port` 的入站 TCP，且限定为本程序路径；`-ConfigPath` 可指定其他配置文件。
-- 续期计划任务以当前用户身份运行（见 [CERTIFICATES.md](CERTIFICATES.md#自动续期)），证书更新后服务约 5 秒内自动加载，无需重启。
+- 服务自己续期证书（见 [CERTIFICATES.md](CERTIFICATES.md#自动续期)），约 5 秒内自动加载，无需重启。
 - 修改 `config.json` 后执行 `.\tvb-transfer.exe service restart`；增删账号、更新证书无需重启。
 
-升级时只替换程序文件，保留 `config.json`、`.users.json`、`.certs/`、`.secrets/`、`.acme/` 和 `logs/`：
+升级见[下文](#升级)。若更换安装目录，先在旧目录执行 `service uninstall`，把 `config.json`、`.users.json`、`.certs/`、`.secrets/`、`.acme/` 移到新目录，再重新执行上面的安装步骤（防火墙规则绑定程序路径，也需重新执行）。
 
-```powershell
-.\tvb-transfer.exe service stop
-Copy-Item D:\新版解压目录\tvb-transfer.exe .\tvb-transfer.exe -Force
-.\tvb-transfer.exe service start
-.\tvb-transfer.exe service status
-```
-
-程序路径不变时无需重新 `install`。脚本和文档可一并更新，但不要复制发布包中的 `config.json`。若更换安装目录，先在旧目录执行 `service uninstall` 和 `.\issue-renew-cert.ps1 -Mode unschedule`，再在新目录重新执行上面的安装步骤（防火墙规则绑定程序路径，也需重新执行）。
-
-卸载：`.\tvb-transfer.exe service uninstall`，再执行 `.\issue-renew-cert.ps1 -Mode unschedule` 删除续期任务。
+卸载：`.\tvb-transfer.exe service uninstall`。
 
 ### Linux（systemd）
 
@@ -111,18 +107,52 @@ sudo useradd --system --home-dir /opt/tvb-transfer --shell /usr/sbin/nologin tvb
 sudo chown -R tvb: /opt/tvb-transfer
 cd /opt/tvb-transfer
 sudo -u tvb ./tvb-transfer users add viewer
-sudo -u tvb bash ./issue-renew-cert.sh --mode setup
-sudo -u tvb bash ./issue-renew-cert.sh --mode issue --lego /opt/tvb-transfer/lego --accept-tos
+sudo -u tvb ./tvb-transfer cert setup
 sudo ./tvb-transfer service install -user tvb
-sudo bash ./issue-renew-cert.sh --mode schedule --lego /opt/tvb-transfer/lego --service-user tvb
 journalctl -u tvb-transfer -f
 ```
 
 - `service install` 生成 `/etc/systemd/system/tvb-transfer.service`（`Restart=on-failure`，只读系统目录，仅 config.json 所在目录可写），执行 `daemon-reload` 并 `enable --now`。`-user` 省略时使用 `$SUDO_USER`；以 root 运行需显式 `-user root`，不推荐。`sudo ./tvb-transfer service print-unit -user tvb` 可先预览生成的 unit，不改动系统。
 - 日志由 journald 管理：`journalctl -u tvb-transfer`；状态：`sudo ./tvb-transfer service status`。
-- `--mode schedule` 安装 `tvb-transfer-renew.service/.timer`，以同一服务用户每天两次检查续期，见 [CERTIFICATES.md](CERTIFICATES.md#自动续期)。
-- 升级：`sudo ./tvb-transfer service stop`，用 `sudo install -o tvb -g tvb -m 0755 新版目录/tvb-transfer ./tvb-transfer` 替换程序，再 `sudo ./tvb-transfer service start`。同样不要覆盖 `config.json`。
-- 卸载：`sudo ./tvb-transfer service uninstall`，`sudo bash ./issue-renew-cert.sh --mode unschedule`。
+- 服务以 `tvb` 用户自己续期证书，见 [CERTIFICATES.md](CERTIFICATES.md#自动续期)。`cert` 命令必须用同一用户运行；用 root 运行会被拒绝，以免服务读不到新文件。
+- 升级见[下文](#升级)。卸载：`sudo ./tvb-transfer service uninstall`。
+
+### 升级
+
+从 1.2.0 起，在安装目录运行一条命令即可。Windows 用管理员 PowerShell：
+
+```powershell
+.\tvb-transfer.exe update
+```
+
+Linux：
+
+```bash
+sudo ./tvb-transfer update
+```
+
+程序依次执行：
+
+1. 通过 `config.json` 中的代理从 GitHub 下载最新版本，并核对数字签名和校验值，不符就停止。
+2. 用新版本检查现有的配置、证书和账号，不通过就停止。到这一步为止，正在播放的服务不受影响。
+3. 停止服务、替换程序、启动服务，再确认它能持续应答。播放会中断几秒到十几秒，播放器会自行重连。
+4. 新版本启动失败时，自动换回旧版本并重新启动。
+
+配置、账号、证书和日志都不会改动，旧程序保留为 `tvb-transfer.old.exe`（Linux：`tvb-transfer.old`）。只更新程序本身，不更新安装目录中的脚本和文档。服务没有运行时只替换程序，不会启动它。
+
+- `update -check` 只查看有没有新版本；`update -version 1.2.3` 安装指定版本，也可用于退回旧版本（1.2.0 之前的版本没有签名，不能这样安装）。服务名不是默认值时加 `-name`。
+- 程序**不会自动升级**。服务每天查看一次最新版本号，有新版本时写一行日志，并显示在 `/stats` 的 `update_available` 中。
+- 电视 app 不受影响，仍按[安装步骤](#2-安装并配置)升级。
+
+**从 1.1.0 或更早版本升级**，需要最后手动替换一次程序（不要复制发布包中的 `config.json`）：
+
+```powershell
+.\tvb-transfer.exe service stop
+Copy-Item D:\新版解压目录\tvb-transfer.exe .\tvb-transfer.exe -Force
+.\tvb-transfer.exe service start
+```
+
+Linux 用 `sudo install -o tvb -g tvb -m 0755 新版目录/tvb-transfer ./tvb-transfer` 替换，前后同样停止和启动服务。然后运行一次 `cert setup`：它沿用已有的 `.secrets/`、`.acme/` 和 `.certs/`，证书未到期时不会重新签发。最后按 [CERTIFICATES.md](CERTIFICATES.md#从旧脚本切换) 删除旧的续期任务。
 
 ## 从旧版本迁移
 
@@ -140,20 +170,20 @@ journalctl -u tvb-transfer -f
 
    Linux：`mv certs .certs && mv users.json .users.json && rm -f users.json.lock`。如旧 `config.json` 中显式写了 `certs/...` 或 `users.json`，同步改为新路径（或删去这些字段使用默认值）。改名会保留目录原有权限。
 
-2. **保留旧路径**：在 `config.json` 中显式写 `"cert_file": "certs/fullchain.pem"`、`"key_file": "certs/privkey.pem"`、`"users_file": "users.json"`，并在所有证书命令（包括 `-Mode schedule`）中加 `-CertificateDirectory certs`（Linux：`--certificate-dir certs`）。证书脚本发现配置中的 `cert_file` 与部署目标不一致时会给出警告。
+2. **保留旧路径**：在 `config.json` 中显式写 `"cert_file": "certs/fullchain.pem"`、`"key_file": "certs/privkey.pem"`、`"users_file": "users.json"`，程序会把续期的证书写到这些路径。
 
 `.secrets/` 与 `.acme/` 位置未变，无需处理。
 
 ### 从 Caddy + 第三方服务封装迁移（Windows Server 2025）
 
-旧部署由 Caddy 终止 HTTPS，并用第三方服务封装工具在后台运行程序。新版本由程序自身终止 TLS（证书由计划任务续期并热加载）、作为原生 Windows 服务运行，Caddy 和封装工具都不再需要。按顺序操作（管理员 PowerShell）：
+旧部署由 Caddy 终止 HTTPS，并用第三方服务封装工具在后台运行程序。新版本由程序自身终止 TLS（证书自动续期并热加载）、作为原生 Windows 服务运行，Caddy 和封装工具都不再需要。按顺序操作（管理员 PowerShell）：
 
-1. **准备证书与配置**：按 [CERTIFICATES.md](CERTIFICATES.md) 用 lego 签发证书并执行 `tls-check`；确认 `config.json` 中 `tls.enabled`、`auth.enabled` 均为 `true`，`tls.server_name` 为播放域名，`listen_port` 为路由器/云平台转发到本机的端口。lego 使用 DNS-01，可在 Caddy 仍在运行时完成。
+1. **准备证书与配置**：先确认 `config.json` 中 `tls.enabled`、`auth.enabled` 均为 `true`，`tls.server_name` 为播放域名，`listen_port` 为路由器/云平台转发到本机的端口；再按 [CERTIFICATES.md](CERTIFICATES.md) 运行 `cert setup`，最后用 `.\tvb-transfer.exe check` 检查。签发使用 DNS-01，可在 Caddy 仍在运行时完成。
 2. **停止并删除旧封装服务**：用 `Get-Service | Where-Object DisplayName -like '*tvb*'` 找到旧服务名，`Stop-Service <旧服务名>`，再用封装工具自带的卸载命令或 `sc.exe delete <旧服务名>` 删除。新服务默认名为 `tvb-transfer`，若与旧服务同名，必须先删除旧服务，否则 `service install` 会拒绝。
 3. **移除 Caddy 站点**：从 Caddyfile 删除该域名的站点块并 `caddy reload`；如 Caddy 只服务于本项目，直接停止并删除 Caddy 服务。避免 Caddy 继续为同一域名自动申请证书。
 4. **释放端口**：`Get-NetTCPConnection -State Listen -LocalPort 18080` 应无输出（端口按 `listen_port` 替换）。若原来路由器把公网端口转发到 Caddy 监听的端口，把转发目标改为 `listen_port`，或把 `listen_port` 改成原端口。旧的 Caddy 防火墙规则可在确认无用后删除。
 5. **安装服务与防火墙**：`.\tvb-transfer.exe service install`，`.\enable-public-access.ps1`。
-6. **注册续期任务**：`.\issue-renew-cert.ps1 -Mode schedule -LegoPath .\lego.exe`；如以前手动建过续期任务，删除旧任务，避免重复运行。
+6. **删除旧的续期任务**：以前用计划任务续期的，按 [CERTIFICATES.md](CERTIFICATES.md#从旧脚本切换) 删除。证书由服务自己续期。
 7. **验证**：用手机移动网络访问 `https://<域名>:<公网端口>/healthz`，登录后应返回 `ok`；再用 VLC 打开 `/hls/live.m3u8`。
 
 服务不信任 `X-Forwarded-Proto`，迁移后不要再把 Caddy 以明文 HTTP 反向代理的方式接到认证入口。
@@ -205,6 +235,8 @@ journalctl -u tvb-transfer -f
 | `page` / `source` | 默认从官方接口解析；非空 `source` 可以指定可访问的 HLS 地址，其有效期由提供方决定 |
 | `tls.enabled` / `tls.server_name` | 启用入站 HTTPS；证书须覆盖指定主机名。最低 TLS 1.2 |
 | `tls.cert_file` / `tls.key_file` | PEM 完整证书链与私钥文件，相对配置目录；约每 5 秒在新握手时检查更新，旧证书仍有效时可承受更新过程中的临时不匹配 |
+| `tls.auto_renew` | 是否由服务自动续期，默认 `true`；没有运行过 `cert setup` 时不起作用 |
+| `tls.dns_resolvers` | 签发证书时使用的 DNS 服务器，默认 `223.5.5.5:53`；多个用逗号分隔 |
 | `auth.enabled` / `auth.users_file` | 启用账号认证与账号文件位置；认证要求同时开启 TLS |
 
 `listen_host` 是本机绑定接口；播放域名填在 `tls.server_name`。先前上游抽样发现 1080p50（约 4.28 Mbps）及 720p50（约 2.75 Mbps），以当前 `-probe` 输出为准。1080p 更需要稳定带宽，持续卡顿时可改为 `720p`。
@@ -256,6 +288,8 @@ curl.exe --noproxy "*" -u viewer https://tvb.example.com:8443/healthz
   - `last_success`、`last_error_at`、`last_error`：最近一次从上游下载成功、失败的时间（UTC）和原因。
   - `source`：官方接口的刷新状态。刷新失败时继续使用未过期的旧地址，15 秒后再试。
   - `rejected_clients`：`wrong_logins`（账号或密码错误）、`rate_limited`（被限流）、`tls_failures`（握手失败，多为扫描）、`refused_connections`（因连接过多而断开）、`missing_logins`（未带凭据，播放器首次请求时属于正常）。
+  - `version`、`update_available`：正在运行的版本，以及可安装的新版本。
+  - `certificate`：证书到期时间 `expires`、是否已设置自动续期 `auto_renew`、最近一次检查和续期的时间，以及失败原因 `last_error`。
 - 清单短缓存、连接复用、有限预取及同一对象并发下载合并用于缓解网络波动。
 - 缓存容量不是进程内存硬上限；还需计算下载中的对象和响应，单对象最大 32 MiB。
 - 官方签名／Cookie 过期时自动刷新；上游清单顺序或结构改变后可能需要重新打开播放地址。
@@ -448,7 +482,7 @@ adb shell pm enable com.google.android.audioproxy
 
 ## 从源码构建
 
-需要 Go 1.26 或更新版本；密码哈希和隐藏输入使用官方 `golang.org/x/crypto`、`x/term` 及 `x/sys`，版本固定在 `go.mod` / `go.sum`，编译进二进制。首次构建需要下载这些模块。第三方许可见 `THIRD_PARTY_NOTICES.txt`。
+需要 Go 1.26 或更新版本；密码哈希和隐藏输入使用官方 `golang.org/x/crypto`、`x/term` 及 `x/sys`，证书签发使用 lego v5，版本固定在 `go.mod` / `go.sum`，编译进二进制。首次构建需要下载这些模块。第三方许可见 `THIRD_PARTY_NOTICES.txt`；更换或升级依赖后运行 `go run ./tools/notices` 重新生成，否则打包会失败。
 
 ```powershell
 Copy-Item config.example.json config.json   # 首次：本地配置，不提交
@@ -458,15 +492,15 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer.exe .
 .\build-release.ps1
 ```
 
-Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示先停止）。跨平台发布命令为 `go run ./tools/release`，固定 `CGO_ENABLED=0`，输出到 `dist`；打包时把 `config.example.json` 作为 `config.json` 放入压缩包，从不读取本地 `config.json`。工具检查 PE／ELF 架构、Linux 无动态解释器依赖以及压缩包执行权限。在 Windows 上完成交叉编译不等于已在真实 Linux 环境执行验证。
+Windows 也可使用 `run.ps1` 构建并运行（服务正在运行时会提示先停止）。跨平台发布命令为 `go run ./tools/release`，固定 `CGO_ENABLED=0`，输出到 `dist`；加 `-version 1.2.3` 写入版本号，省略时为开发版 `dev`；打包时把 `config.example.json` 作为 `config.json` 放入压缩包，从不读取本地 `config.json`。工具检查 PE／ELF 架构、Linux 无动态解释器依赖以及压缩包执行权限。在 Windows 上完成交叉编译不等于已在真实 Linux 环境执行验证。
 
 ## 持续集成与发版
 
 任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。
 
-- **[CI](.github/workflows/ci.yml)**：每个 PR 和合并到 `main` 后运行。服务端做格式与静态检查，在 Linux x64、Linux ARM64、Windows x64 上测试，并打包三个平台；TV app 做单元测试、Lint 和构建。服务端压缩包可在运行页面下载，保留 14 天。
+- **[CI](.github/workflows/ci.yml)**：每个 PR 和合并到 `main` 后运行。服务端做格式与静态检查，在 Linux x64、Linux ARM64、Windows x64 上测试，并打包三个平台；还会在这些一次性机器上安装真实的系统服务，测试升级和失败回退；TV app 做单元测试、Lint 和构建。服务端压缩包可在运行页面下载，保留 14 天。
 - **[模拟器测试](.github/workflows/emulator.yml)**：在带硬件加速的 Google TV 模拟器（Android 14）上测试 TV app 的桌面接管、断电冷启动、断网和服务端重启后的恢复，以及连续播放。耗时较长，不影响合并；在 **Actions → Emulator Test → Run workflow** 手动运行，可填写连续播放的分钟数。它不能代替真机检查。
-- **[发版](.github/workflows/release.yml)**：在 `main` 上手动运行并填写版本号。流程会重新运行全部检查；你在运行页面批准后，签名 TV app，再创建 `v1.2.3` 形式的标签，并把服务端和 TV app 发布到同一个 Release。版本号必须大于已有版本。**标签由流程创建，不要手动推送**；中途失败不会留下标签，修好后可用同一版本号重来。
+- **[发版](.github/workflows/release.yml)**：在 `main` 上手动运行并填写版本号。流程会重新运行全部检查；你在运行页面批准后，用同一把密钥签名 TV app 和校验值列表（`tvb-transfer update` 据此验证下载），再创建 `v1.2.3` 形式的标签，并把服务端和 TV app 发布到同一个 Release。版本号必须大于已有版本。**标签由流程创建，不要手动推送**；中途失败不会留下标签，修好后可用同一版本号重来。
 
 首次发版前先配置签名密钥，见 [android/README.md](android/README.md#由-github-自动签名发布)；缺少密钥时发版会失败，不会发布未签名的 app。
 

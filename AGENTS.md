@@ -8,7 +8,7 @@
 - **只转发，不转码**：程序不编码、不解码、不修改分片字节和 PTS/DTS；只改写播放列表中的 URL、选择画质并对齐音视频起播点。
 - **上游统一走代理**：官方接口、主/子清单、分片、密钥全部经过 `proxy`（默认 `http://127.0.0.1:7897`）。
 - **安全默认开启**：默认 **HTTPS + 独立账号 Basic 认证（Argon2id）**。缺少证书或可用账号时拒绝启动，绝不回退为公开 HTTP；`auth.enabled` 要求 `tls.enabled`。
-- **单一静态二进制**：Go 1.26，`CGO_ENABLED=0`，Windows x64 / Linux amd64 / Linux arm64。自带服务管理（Windows SCM / systemd），不再需要 Caddy 或第三方服务封装；TLS 由程序自身终止并热加载证书。
+- **单一静态二进制**：Go 1.26，`CGO_ENABLED=0`，Windows x64 / Linux amd64 / Linux arm64。自带服务管理（Windows SCM / systemd），不再需要 Caddy、lego 或第三方服务封装；TLS 由程序自身终止，证书由程序自己签发、续期并热加载。
 - **生产现状**：已在 Windows Server 2025 上长期运行（过去由 Caddy 终止 HTTPS、第三方封装工具做服务），现迁移为程序自带 TLS 和原生服务。
 
 ## 2. 架构与数据流
@@ -40,13 +40,14 @@
 - **guard**：每 IP 与总连接数上限（为可信来源预留名额），名额满时断开最早的未登录连接，绝不断开已登录的，也不为陌生来源断开可信来源；关闭认证时只拒绝新连接；TLS 握手失败只计数，每 5 分钟汇总一行日志，含来源 IP，不含用户名。
 - **tls**：最低 TLS 1.2；SNI 必须存在且等于 `tls.server_name`（配置为 IP 时可以没有）；约每 5 秒在新握手时尝试重载 PEM，失败时保留上一对有效证书，过期证书绝不继续提供。
 - **service**：`tvb-transfer service install|uninstall|start|stop|restart|status|print-unit`。Windows：LocalSystem、自动（延迟启动）、恢复策略 5s/10s/30s、日志 `logs\<name>.log`（10 MiB 轮转 3 份）+ 事件日志；启动在证书加载和端口绑定后才报告 Running。Linux：生成加固的 systemd unit（`ProtectSystem=strict`，只有配置目录可写，`Restart=on-failure`），日志走 journald；默认用 `$SUDO_USER`，root 必须显式 `-user root`。
-- **证书续期**：`issue-renew-cert.ps1` / `issue-renew-cert.sh` 调用 lego v5 + AliDNS DNS-01，`setup|issue|renew|schedule|unschedule`。签发后用 `tvb-transfer tls-check` 验证有效期/域名/私钥配对，再原子替换 `.certs/fullchain.pem`、`.certs/privkey.pem`；服务热加载，无需重启。`schedule` 在 Windows 注册计划任务 `tvb-transfer-renew`（S4U，每天 03:17/15:17 + 随机延迟），在 Linux 由 `deploy/systemd/` 模板生成 `tvb-transfer-renew.{service,timer}`（无 systemd 时打印 crontab 行）。
+- **证书续期**：`tvb-transfer cert setup|renew|status`，内置 lego v5 库 + AliDNS DNS-01。服务内每 12 小时左右检查一次，失败只记日志，绝不影响播放。凭据在 `.secrets/`，ACME 账号和证书状态按 lego 的目录格式存在 `.acme/`，部署到 `tls.cert_file`/`tls.key_file`。旧脚本 `issue-renew-cert.ps1` / `.sh` 使用相同的目录和锁文件，两者必须能以任意顺序运行；续期后必须同时更新 `.acme/certificates/`，否则旧脚本会把旧证书部署回来。
+- **升级**：`tvb-transfer update` 经代理下载 Release，验签、核对校验值，用新程序执行 `version` 和 `check -config`，再停止服务、替换、启动并持续探测 `/healthz`，失败则换回旧程序。默认只提示新版本，不自动升级。**已安装的旧版本依赖以下约定，修改会使它们无法升级**：资产名 `SHA256SUMS.txt`、`SHA256SUMS.txt.sig`、`tvb-transfer-<os>-<arch>.tar.gz|.zip`，包内路径 `tvb-transfer-<os>-<arch>/tvb-transfer[.exe]`，子命令 `version` 和 `check -config`，签名密钥 `release-key.pub`（即 TV app 的签名密钥）。
 
 ### 文件职责表
 
 | 文件 | 职责 |
 | --- | --- |
-| `main.go` | 入口；子命令分发（`users`、`tls-check`、`service`）；组装 HTTP 客户端、relay、TLS、认证并运行 HTTPS 服务；信号/SCM 优雅退出 |
+| `main.go` | 入口；子命令分发（`users`、`cert`、`check`、`update`、`version`、`tls-check`、`service`）；组装 HTTP 客户端、relay、TLS、认证并运行 HTTPS 服务；信号/SCM 优雅退出 |
 | `config.go` | 配置结构、默认值、`config.json` 查找（程序旁 → 当前目录）、严格 JSON 解析（拒绝未知字段与 null）、CLI 覆盖、校验、相对路径解析 |
 | `source.go` | 解析官方接口得到签名 HLS 主清单地址；过期与强制刷新；URL 校验 |
 | `fetcher.go` | 上游下载：缓存、请求合并、重试、并发限制、统计、错误脱敏 |
@@ -61,6 +62,11 @@
 | `password.go` | Argon2id 哈希/校验、参数解析上限、密码强度 |
 | `users_cli.go` | `users add|passwd|disable|enable|list`；密码只从交互终端读取 |
 | `tls_server.go` | 证书加载与校验、SNI 检查、热重载 |
+| `cert_manager.go` / `cert_cli.go` | 证书签发、续期循环、部署与状态；`cert` 子命令 |
+| `files_unix.go` / `files_windows.go` | 私密目录权限、与旧脚本共用的锁、文件属主 |
+| `release_client.go` / `release-key.pub` | 查找、下载并验证 Release；内置的签名公钥 |
+| `update.go` | `update` 子命令：替换程序、健康检查、回退 |
+| `version.go` | 版本号，由发布构建写入，默认 `dev` |
 | `probe.go` | `-probe` 上游诊断：画质、分片耗时、密钥/init 可达性 |
 | `service.go` | `service` 子命令参数解析与平台控制器接口 |
 | `service_windows.go` | Windows SCM：服务运行（`svc.Run`）、安装/卸载/启停/状态、恢复策略、事件日志 |
@@ -69,18 +75,21 @@
 | `service_other.go` | 其他平台：服务子命令返回不支持 |
 | `service_log.go` | Windows 服务日志的按大小轮转写入器 |
 | `*_test.go` | 单元/集成测试（`hls_auth_integration_test.go` 用临时 CA 覆盖 HTTPS+认证的完整 HLS 流程；`service_windows_test.go` 仅 Windows 编译） |
+| `service_update_test.go`、`testdata/broken/` | 在一次性 CI 机器上对真实系统服务测试升级和回退，本地自动跳过 |
+| `tools/notices/main.go` | 生成 `THIRD_PARTY_NOTICES.txt`；依赖变化后必须重新运行，否则打包失败 |
 | `tools/release/main.go` | 跨平台打包：交叉编译、PE/ELF 架构检查、zip/tar.gz、`SHA256SUMS.txt` |
 | `build-release.ps1` | Windows 下调用 `go run ./tools/release` 的包装脚本（本地 `.tools/` 缓存） |
 | `run.ps1` | Windows 本地构建并运行；服务占用程序时提示先停止 |
 | `clean-generated.ps1` | 删除 `.research/`、`.tools/` 等生成目录 |
 | `enable-public-access.ps1` | Windows 防火墙：按 `listen_port` 只放行本程序的入站 TCP |
-| `issue-renew-cert.ps1` / `issue-renew-cert.sh` | lego v5 + AliDNS 证书签发/续期/计划任务 |
+| `issue-renew-cert.ps1` / `issue-renew-cert.sh` | 旧的续期方式（外部 lego + 计划任务），保留用于删除旧任务和备用 |
 | `deploy/systemd/tvb-transfer-renew.{service,timer}` | Linux 续期 timer 模板（由 `.sh --mode schedule` 渲染） |
 | `android/` | Google TV 桌面客户端"直播桌面"（Kotlin + Media3），结构见 [android/README.md](android/README.md)；不进入 Go 发布包 |
 | `.github/workflows/ci.yml` | PR 与 `main` 的检查、测试和构建；同时被发版流程复用 |
-| `.github/workflows/release.yml` | 在 `main` 上手动运行并填写版本号：签名 TV app，创建 `vX.Y.Z` 标签，与服务端一起发布到 GitHub Release |
+| `.github/workflows/release.yml` | 在 `main` 上手动运行并填写版本号：签名 TV app 和校验值列表，创建 `vX.Y.Z` 标签，与服务端一起发布到 GitHub Release |
 | `.github/workflows/emulator.yml`、`android/e2e/` | 在带硬件加速的 Google TV 模拟器上，用真实服务端和合成测试流做 TV app 端到端测试 |
 | `.github/actions/setup-android/`、`.github/scripts/check-apk.sh` | CI 的 Android 工具链安装；检查 APK 的签名、包名、版本和 HOME 声明 |
+| `.github/scripts/SignFile.java` | 用 TV app 密钥签名 `SHA256SUMS.txt` |
 | `.github/rulesets/main.json` | `main` 分支保护规则，由仓库管理员在网页导入 |
 | `config.example.json` | 公开配置模板（发布包中作为 `config.json`） |
 | `README.md` / `CERTIFICATES.md` / `THIRD_PARTY_NOTICES.txt` / `LICENSE` | 用户文档、证书文档、第三方许可、本项目 MIT 许可 |
@@ -108,6 +117,8 @@
 | `tls.server_name` | — | `tvb.example.com` | 证书须覆盖；不带端口/scheme；证书脚本也读取它，仍为占位符时拒绝运行 |
 | `tls.cert_file` | — | `.certs/fullchain.pem` | |
 | `tls.key_file` | — | `.certs/privkey.pem` | |
+| `tls.auto_renew` | — | `true` | 运行过 `cert setup` 后才起作用；不写入模板 |
+| `tls.dns_resolvers` | — | `223.5.5.5:53` | 逗号分隔的 IP 或 IP:端口；不写入模板 |
 | `auth.enabled` | — | `true` | 要求 `tls.enabled` |
 | `auth.users_file` | — | `.users.json` | |
 | — | `-config` | 见上 | |
@@ -125,7 +136,7 @@
 | `.secrets/` | 阿里云 AccessKey（明文，靠目录权限保护） | **否** |
 | `.acme/`、`.acme-staging/` | lego ACME 账号与证书状态 | **否** |
 | `logs/` | Windows 服务日志 | **否** |
-| `dist/`、`*.exe`、`/tvb-transfer`、`lego`、`lego.exe`、`.tools/` | 构建产物与工具 | **否** |
+| `dist/`、`*.exe`、`/tvb-transfer`、`/tvb-transfer.old`、`.update-*/`、`lego`、`lego.exe`、`.tools/` | 构建产物与工具 | **否** |
 | `android/**/build/`、`android/.gradle/`、`android/.kotlin/`、`android/local.properties`、`*.apk`、`*.aab` | Android 客户端构建产物与本地设置 | **否** |
 | `*.jks`、`*.keystore`、`*.p12`、`*.pfx`、`keystore.properties`、`tv.json` | Android 签名密钥、含播放密码的配置文件 | **否** |
 
@@ -155,7 +166,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 - CI 与发版（使用说明见 README"持续集成与发版"）：
   - 任务名统一用英文，格式为 `Target · Task`，例如 `TV App · Build`。`.github/rulesets/main.json` 按任务名要求检查通过，**改名、增删任务时两处同步修改**，并提醒管理员更新已导入的规则，否则 PR 无法合并。
   - 第三方 action 固定到完整提交号并注明版本；只使用 `actions/*` 官方 action。
-  - TV app 的签名密钥只存在于 `release` 环境的 Secrets，仅供"TV App · Sign"使用，读取前需仓库所有者批准；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
+  - TV app 的签名密钥只存在于 `release` 环境的 Secrets，仅供"Release · Sign"使用（签名 TV app 和 `SHA256SUMS.txt`），读取前需仓库所有者批准；CI 用当场生成的一次性密钥验证 release 构建，且不上传该 APK。
   - 模拟器测试（`TV App · Emulator Test (...)`）耗时长，不是合并 PR 的必过检查；手动运行，或在开发分支改动该测试时自动运行。它构建的 APK 加入了测试 CA，绝不上传或发布；截图和日志会公开，只能使用合成流和临时账号。
   - Windows 测试任务按名字排除 3 个只适用于 Linux 路径的 systemd 测试，它们在两个 Linux 任务中运行。
   - 标签只由发版流程创建，不要手动推送。运行发版流程会公开发布，只有用户明确要求并给出版本号时才能触发：`gh api -X POST repos/{owner}/{repo}/actions/workflows/release.yml/dispatches -f ref=main -f "inputs[version]=1.2.3"`。签名审批由用户本人在网页完成，代理不得代为批准。
@@ -165,17 +176,15 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
   # Windows，管理员 PowerShell，在安装目录
   .\tvb-transfer.exe service install
   .\enable-public-access.ps1
-  .\issue-renew-cert.ps1 -Mode schedule -LegoPath .\lego.exe
   ```
 
   ```bash
   # Linux
   sudo ./tvb-transfer service print-unit -user tvb   # 预览，不改系统
   sudo ./tvb-transfer service install -user tvb
-  sudo bash ./issue-renew-cert.sh --mode schedule --lego /opt/tvb-transfer/lego --service-user tvb
   ```
 
-- **开发环境中禁止**对真实系统运行安装器（`systemctl`、`sc.exe`、`schtasks`、`service install`）、运行 lego 或访问网络；服务和脚本逻辑通过注入的假实现做测试（参见 `service_test.go` 的 `fakeController`、`testSystemd`）。
+- **开发环境中禁止**对真实系统运行安装器（`systemctl`、`sc.exe`、`schtasks`、`service install`）、运行 lego、`cert setup`/`cert renew`，或访问网络；服务和脚本逻辑通过注入的假实现做测试（参见 `service_test.go` 的 `fakeController`、`testSystemd`）。
 
 ## 5. 安全与协作约定
 
