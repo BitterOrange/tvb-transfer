@@ -59,6 +59,28 @@ func holdSignals() (release func()) {
 	return func() { signal.Reset(signals...) }
 }
 
+// keepOwner lets root replace a file without taking it away from the service
+// account: the new file gets the owner, and the group its read access.
+func keepOwner(from, to string) error {
+	info, err := os.Stat(from)
+	if errors.Is(err, os.ErrNotExist) || os.Geteuid() != 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		err := os.Chown(to, int(stat.Uid), int(stat.Gid))
+		if errors.Is(err, os.ErrPermission) {
+			return nil // the generated unit has no CAP_CHOWN; the file stays private
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return os.Chmod(to, 0o600|info.Mode().Perm()&0o040)
+}
+
 // copyOwner gives a replaced program the owner and mode of the old one.
 func copyOwner(from, to string) error {
 	info, err := os.Stat(from)

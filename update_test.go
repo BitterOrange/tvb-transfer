@@ -342,8 +342,8 @@ func TestPreviousProgram(t *testing.T) {
 }
 
 func TestParseSystemdShow(t *testing.T) {
-	service, err := parseSystemdShow("LoadState=loaded\nActiveState=active\nExecStart={ path=/opt/tvb/tvb-transfer ; argv[]=/opt/tvb/tvb-transfer -config /opt/tvb/config.json ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n")
-	if err != nil || *service != (installedService{"/opt/tvb/tvb-transfer", "/opt/tvb/config.json", true}) {
+	service, err := parseSystemdShow("LoadState=loaded\nUser=tvb\nActiveState=active\nExecStart={ path=/opt/tvb/tvb-transfer ; argv[]=/opt/tvb/tvb-transfer -config /opt/tvb/config.json ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n")
+	if err != nil || *service != (installedService{"/opt/tvb/tvb-transfer", "/opt/tvb/config.json", true, "tvb"}) {
 		t.Fatalf("%+v %v", service, err)
 	}
 	if service, err := parseSystemdShow("LoadState=not-found\nActiveState=inactive\n"); service != nil || err != nil {

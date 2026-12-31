@@ -57,5 +57,8 @@ func holdSignals() (release func()) {
 	return func() { signal.Stop(dropped) }
 }
 
+// keepOwner does nothing: access comes from the directory.
+func keepOwner(string, string) error { return nil }
+
 // copyOwner does nothing: the new file inherits the directory's permissions.
 func copyOwner(string, string) error { return nil }

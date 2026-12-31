@@ -64,6 +64,8 @@ func runSubcommand(args []string) (bool, error) {
 		return true, runCertCLI(args[1:], os.Stdout)
 	case "check":
 		return true, runCheck(args[1:], os.Stdout)
+	case "setup":
+		return true, runSetupCLI(args[1:], os.Stdout)
 	case "update":
 		return true, runUpdateCLI(args[1:], os.Stdout)
 	case "version":
@@ -71,6 +73,23 @@ func runSubcommand(args []string) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// newConfiguredRelay connects a relay to the upstream through cfg.proxy.
+func newConfiguredRelay(ctx context.Context, cfg config) (handler *relay, closeUpstream func(), err error) {
+	proxyURL, err := url.Parse(cfg.proxy)
+	if err != nil {
+		return nil, nil, err
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create upstream cookie jar: %w", err)
+	}
+	transport := newTVBTransport(newUpstreamTransport(proxyURL))
+	client := &http.Client{Transport: transport, Jar: jar, Timeout: cfg.timeout}
+	resolver := NewSourceResolver(client, cfg.page, cfg.source)
+	resolver.ctx = ctx
+	return newRelay(ctx, client, resolver, cfg), transport.CloseIdleConnections, nil
 }
 
 // runWithContext runs a subcommand or the relay; the relay shuts down
@@ -93,19 +112,13 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 		log.Printf("config: %s", cfg.configPath)
 	}
 	proxyURL, _ := url.Parse(cfg.proxy)
-	jar, err := cookiejar.New(nil)
-	if err != nil {
-		return fmt.Errorf("create upstream cookie jar: %w", err)
-	}
-	transport := newUpstreamTransport(proxyURL)
-	upstreamTransport := newTVBTransport(transport)
-	defer upstreamTransport.CloseIdleConnections()
-	client := &http.Client{Transport: upstreamTransport, Jar: jar, Timeout: cfg.timeout}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	resolver := NewSourceResolver(client, cfg.page, cfg.source)
-	resolver.ctx = ctx
-	handler := newRelay(ctx, client, resolver, cfg)
+	handler, closeUpstream, err := newConfiguredRelay(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer closeUpstream()
 	if probe {
 		return handler.probe(ctx, probeSegments, os.Stdout)
 	}
@@ -121,7 +134,7 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 		serverTLS, err = tlsConfig(&certificateLoader{options: cfg.tls}), nil
 	}
 	if err != nil {
-		return fmt.Errorf(`%w (to issue or renew the certificate, run "tvb-transfer cert setup")`, err)
+		return fmt.Errorf(`%w (to issue or renew the certificate, run "tvb-transfer setup")`, err)
 	}
 	authenticator, err := newAuthenticator(cfg.auth)
 	if err != nil {

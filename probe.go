@@ -20,8 +20,31 @@ type probeSegment struct {
 // probe measures fresh segment downloads with prefetch disabled. It is a short
 // network sample, not a claim that playback or sustained throughput is proven.
 func (r *relay) probe(ctx context.Context, count int, out io.Writer) error {
+	_, err := r.sample(ctx, count, out)
+	return err
+}
+
+// probeResult summarizes a sample; media and download are seconds.
+type probeResult struct {
+	variant         string
+	media, download float64
+}
+
+// probeUpstream is the short form used by "setup".
+func probeUpstream(ctx context.Context, cfg config) (probeResult, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	handler, closeUpstream, err := newConfiguredRelay(ctx, cfg)
+	if err != nil {
+		return probeResult{}, err
+	}
+	defer closeUpstream()
+	return handler.sample(ctx, 3, io.Discard)
+}
+
+func (r *relay) sample(ctx context.Context, count int, out io.Writer) (result probeResult, err error) {
 	if count < 1 || count > 60 {
-		return fmt.Errorf("probe-segments must be between 1 and 60")
+		return result, fmt.Errorf("probe-segments must be between 1 and 60")
 	}
 	fmt.Fprintln(out, "Resolving TVB HLS through the configured HTTP proxy...")
 	var indices []int
@@ -31,32 +54,33 @@ func (r *relay) probe(ctx context.Context, count int, out io.Writer) error {
 		var err error
 		body, _, err = r.manifestWithStart(ctx, indices, anchor)
 		if err != nil {
-			return err
+			return result, err
 		}
 		next, description := probeVariant(body)
 		if next == "" {
 			break
 		}
 		fmt.Fprintf(out, "Selected variant: %s\n", description)
+		result.variant = description
 		child, parseErr := url.Parse(next)
 		if parseErr != nil {
-			return parseErr
+			return result, parseErr
 		}
 		indices, err = playlistIndices(child.Path)
 		if err != nil {
-			return err
+			return result, err
 		}
 		anchor, err = parseStartQuery(child.Query())
 		if err != nil {
-			return err
+			return result, err
 		}
 		if depth == 4 {
-			return fmt.Errorf("playlist nesting exceeds probe limit")
+			return result, fmt.Errorf("playlist nesting exceeds probe limit")
 		}
 	}
 	segments := probeSegments(body)
 	if len(segments) == 0 {
-		return fmt.Errorf("media playlist contains no full segments")
+		return result, fmt.Errorf("media playlist contains no full segments")
 	}
 	if len(segments) > count {
 		segments = segments[len(segments)-count:]
@@ -71,26 +95,26 @@ func (r *relay) probe(ctx context.Context, count int, out io.Writer) error {
 			}
 			upstream, err := r.probeAssetTarget(support)
 			if err != nil {
-				return fmt.Errorf("probe encryption or initialization URI: %w", err)
+				return result, fmt.Errorf("probe encryption or initialization URI: %w", err)
 			}
-			result, err := r.fetch.get(ctx, upstream, false)
+			object, err := r.fetch.get(ctx, upstream, false)
 			if err != nil {
-				return fmt.Errorf("key or initialization fetch: %w", err)
+				return result, fmt.Errorf("key or initialization fetch: %w", err)
 			}
-			if support == segment.key && segment.keyMethod == "AES-128" && len(result.body) != 16 {
-				return fmt.Errorf("AES-128 key response is not 16 bytes")
+			if support == segment.key && segment.keyMethod == "AES-128" && len(object.body) != 16 {
+				return result, fmt.Errorf("AES-128 key response is not 16 bytes")
 			}
 			checked[support] = true
-			fmt.Fprintf(out, "Key/init resource: OK (%d bytes)\n", len(result.body))
+			fmt.Fprintf(out, "Key/init resource: OK (%d bytes)\n", len(object.body))
 		}
 		upstream, err := r.probeAssetTarget(segment.uri)
 		if err != nil {
-			return fmt.Errorf("probe media URI: %w", err)
+			return result, fmt.Errorf("probe media URI: %w", err)
 		}
 		start := time.Now()
-		result, err := r.fetch.get(ctx, upstream, false)
+		object, err := r.fetch.get(ctx, upstream, false)
 		if err != nil {
-			return fmt.Errorf("segment %d: %w", i+1, err)
+			return result, fmt.Errorf("segment %d: %w", i+1, err)
 		}
 		elapsed := time.Since(start).Seconds()
 		ratio := 0.0
@@ -100,10 +124,10 @@ func (r *relay) probe(ctx context.Context, count int, out io.Writer) error {
 		if ratio > worstRatio {
 			worstRatio = ratio
 		}
-		totalBytes += int64(len(result.body))
+		totalBytes += int64(len(object.body))
 		totalDownload += elapsed
 		totalMedia += segment.duration
-		fmt.Fprintf(out, "Segment %d/%d: %d bytes, media %.2fs, download %.3fs, %.2f Mbps, time/media %.2f\n", i+1, len(segments), len(result.body), segment.duration, elapsed, float64(len(result.body))*8/elapsed/1e6, ratio)
+		fmt.Fprintf(out, "Segment %d/%d: %d bytes, media %.2fs, download %.3fs, %.2f Mbps, time/media %.2f\n", i+1, len(segments), len(object.body), segment.duration, elapsed, float64(len(object.body))*8/elapsed/1e6, ratio)
 	}
 	fmt.Fprintf(out, "Sample: %.1fs media, %.3fs download, %.2f Mbps; slowest time/media %.2f\n", totalMedia, totalDownload, float64(totalBytes)*8/totalDownload/1e6, worstRatio)
 	if totalDownload >= totalMedia {
@@ -113,7 +137,7 @@ func (r *relay) probe(ctx context.Context, count int, out io.Writer) error {
 	} else {
 		fmt.Fprintln(out, "All sampled segments downloaded faster than their playback duration. This does not guarantee long-running playback without stalls.")
 	}
-	return nil
+	return probeResult{result.variant, totalMedia, totalDownload}, nil
 }
 
 // Both resource routes are accepted by the relay. Keep key, initialization and
