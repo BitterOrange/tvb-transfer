@@ -15,6 +15,7 @@ import threading
 import time
 import traceback
 import zlib
+from xml.etree import ElementTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.environ["ANDROID_HOME"]
@@ -300,7 +301,6 @@ def system_settings():
 def maintenance_visible():
     # Reading the screen with uiautomator adds an "aid=..." behind the name.
     lines = re.findall(r".*app:id/maintenance[ }].*", sh(f"dumpsys activity {APP}/.MainActivity"))
-    log(f"panel: {[line.strip() for line in lines]}")
     return any(re.search(r"\{\S+ V", line) for line in lines)
 
 
@@ -417,9 +417,15 @@ def texts():
     """The texts on the screen, each with the middle of its place."""
     found = {}
     sh("uiautomator dump /data/local/tmp/ui.xml", check=False)
-    for node in re.findall(r"<node[^>]*>", sh("cat /data/local/tmp/ui.xml; rm -f /data/local/tmp/ui.xml", check=False)):
-        text = re.search(r' text="([^"]*)"', node)[1]
-        left, top, right, bottom = map(int, re.search(r'bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"', node).groups())
+    source = sh("cat /data/local/tmp/ui.xml; rm -f /data/local/tmp/ui.xml", check=False)
+    try:
+        nodes = ElementTree.fromstring(source.encode()).iter("node")
+    except ElementTree.ParseError as error:
+        log(f"the screen could not be read ({error}): {source[:200]!r}")
+        return found
+    for node in nodes:
+        text = node.get("text")
+        left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
         if text and bottom > top:
             found.setdefault(text, ((left + right) // 2, (top + bottom) // 2))
     return found
