@@ -248,12 +248,14 @@ class PlaybackTest {
     fun recoversFromARelayRestart() {
         controller.start(owner)
         waitUntil("playback") { controller.status == PlaybackStatus.Playing }
-        // Reject the addresses the player already knows, as a new process would.
+        // Reject every address signed before the next master, as a new process
+        // would. A late request of the stopped player may be among them.
         controller.stop(owner)
-        var rejected = 0
-        override = { if (it.path!!.startsWith("/hls/asset") && masterRequests() == 2 && rejected++ == 0) MockResponse().setResponseCode(403) else null }
+        override = {
+            if (it.path!!.startsWith("/hls/asset") && masterRequests() == 2) MockResponse().setResponseCode(403) else null
+        }
         controller.start(owner)
-        waitUntil("recovery") { rejected > 0 && controller.status == PlaybackStatus.Playing }
+        waitUntil("recovery") { controller.status == PlaybackStatus.Playing }
         assertEquals("a fresh master after the 403", 3, masterRequests())
     }
 
