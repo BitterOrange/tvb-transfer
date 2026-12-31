@@ -13,6 +13,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var message: View
     private lateinit var messageTitle: TextView
     private lateinit var messageDetail: TextView
+    private lateinit var binding: View
     private lateinit var maintenance: MaintenancePanel
     private var playerView: PlayerView? = null
     private var qualityFade: QualityFade? = null
@@ -77,6 +79,7 @@ class MainActivity : ComponentActivity() {
         message = findViewById(R.id.message)
         messageTitle = findViewById(R.id.message_title)
         messageDetail = findViewById(R.id.message_detail)
+        binding = findViewById(R.id.binding)
         maintenance = MaintenancePanel(this, findViewById(R.id.maintenance), findViewById(R.id.maintenance_content))
 
         // Always enabled: there is nothing behind the home screen.
@@ -183,7 +186,7 @@ class MainActivity : ComponentActivity() {
             cancelHold()
         } else if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             cancelHold()
-            if (controller?.status == PlaybackStatus.NeedsSetup && event.keyCode in CONFIRM_KEYS) {
+            if (controller?.status in UNWATCHABLE && event.keyCode in CONFIRM_KEYS) {
                 // Nothing to watch yet, so nobody can open it by mistake.
                 ignoredDownTime = event.downTime
                 openMaintenance.run()
@@ -230,13 +233,15 @@ class MainActivity : ComponentActivity() {
         val current = controller ?: return
         playerView?.let { if (it.player !== current.player) it.player = current.player }
         qualityFade?.attach(current.player)
+        if (current.status != PlaybackStatus.NeedsSetup) binding.visibility = View.GONE
         when (val status = current.status) {
             PlaybackStatus.Playing, PlaybackStatus.Idle -> message.visibility = View.GONE
             PlaybackStatus.Connecting -> showMessage(getString(R.string.status_connecting), "")
             PlaybackStatus.Buffering -> showMessage(getString(R.string.status_buffering), "")
             PlaybackStatus.Starting ->
                 showMessage(getString(R.string.status_starting), getString(R.string.status_no_action))
-            PlaybackStatus.NeedsSetup -> showMessage(getString(R.string.status_needs_setup), "")
+            PlaybackStatus.NeedsSetup -> showBinding()
+            PlaybackStatus.KeystoreSilent -> showKeystoreSilent()
             is PlaybackStatus.Waiting -> showMessage(
                 getString(describe(status)),
                 // Do not tell the viewer to wait for something a person has to fix.
@@ -248,6 +253,29 @@ class MainActivity : ComponentActivity() {
         }
         updateKeepScreenOn()
     }
+
+    /** The message before it stays until the code can be read, so that no half of the screen is empty. */
+    private fun showBinding() = app.background.execute {
+        val card = app.bindingCard()
+        runOnUiThread {
+            if (controller?.status != PlaybackStatus.NeedsSetup) return@runOnUiThread
+            if (card == null) {
+                binding.visibility = View.GONE
+                return@runOnUiThread showKeystoreSilent()
+            }
+            findViewById<TextView>(R.id.binding_code).text = card.checkCode
+            findViewById<ImageView>(R.id.binding_qr).apply {
+                setImageBitmap(card.code)
+                contentDescription = card.url
+            }
+            message.visibility = View.GONE
+            binding.visibility = View.VISIBLE
+        }
+    }
+
+    /** The television may well be bound, so this must not ask anybody to bind it. */
+    private fun showKeystoreSilent() =
+        showMessage(getString(R.string.status_keystore), getString(R.string.status_keystore_help))
 
     private fun needsPerson(status: PlaybackStatus.Waiting): Boolean = when (status.failure) {
         Failure.UNAUTHORIZED, Failure.TLS -> true
@@ -276,7 +304,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Stays on during outages too: the screensaver would stop this activity and
-     * with it the automatic retries. Only an unconfigured app lets it sleep.
+     * with it the automatic retries. Only a television without a binding may sleep.
      */
     private fun updateKeepScreenOn() {
         if (controller?.status == PlaybackStatus.NeedsSetup && !maintenance.isOpen) {
@@ -290,6 +318,8 @@ class MainActivity : ComponentActivity() {
         const val CLOCK_PATIENCE_MS = 10 * 60_000L
         var newest: WeakReference<MainActivity>? = null
 
+        /** Only a person can help, and there is nothing that the menu could interrupt. */
+        val UNWATCHABLE = setOf(PlaybackStatus.NeedsSetup, PlaybackStatus.KeystoreSilent)
         val CONFIRM_KEYS = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)
 
         /** Left to the system; BACK arrives through the back dispatcher. */

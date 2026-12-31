@@ -12,7 +12,6 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.security.UnrecoverableKeyException
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -28,34 +27,10 @@ import org.robolectric.RuntimeEnvironment
 class ConfigTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val good = """{"url":"https://tvb.example.com:8443/hls/live.m3u8","username":"viewer","password":"示例密码-pass"}"""
-
-    private fun problem(json: String): ConfigProblem =
-        assertThrows(ConfigException::class.java) { ConfigParser.parseJson(json.toByteArray()) }.problem
-
-    @Test
-    fun acceptsStrictJsonWithAndWithoutByteOrderMark() {
-        for (text in listOf(good, "\uFEFF$good\r\n")) {
-            val config = ConfigParser.parseJson(text.toByteArray())
-            assertEquals("https://tvb.example.com:8443/hls/live.m3u8", config.url.toString())
-            assertEquals("viewer", config.username)
-            assertEquals("示例密码-pass", config.password)
-        }
-    }
-
-    @Test
-    fun rejectsEverythingUnexpected() {
-        assertEquals(ConfigProblem.UNKNOWN_FIELD, problem(good.replace("{", """{"extra":"x",""")))
-        assertEquals(ConfigProblem.DUPLICATE_FIELD, problem(good.replace("{", """{"username":"x",""")))
-        assertEquals(ConfigProblem.MISSING_FIELD, problem("""{"username":"a","password":"b"}"""))
-        assertEquals(ConfigProblem.NOT_JSON, problem("$good{}"))
-        assertEquals(ConfigProblem.NOT_JSON, problem("[]"))
-        assertEquals(ConfigProblem.NOT_JSON, problem(""))
-        assertEquals(ConfigProblem.NOT_JSON, problem("""{"url":null}"""))
-        assertEquals(ConfigProblem.TOO_LARGE, problem(" ".repeat(ConfigParser.MAX_BYTES + 1)))
-        assertEquals(ConfigProblem.BAD_USERNAME, problem(good.replace("viewer", "a:b")))
-        assertEquals(ConfigProblem.BAD_PASSWORD, problem(good.replace("示例密码-pass", "")))
-    }
+    private val keys = MemoryKeys()
+    private val store by lazy { ConfigStore(folder.root, AesGcmCipher(keys)) }
+    private fun write(password: String = "示例密码-pass") =
+        keys.storeConfig(folder.root, "https://tvb.example.com:8443/hls/live.m3u8", "viewer", password)
 
     @Test
     fun checksTheAddress() {
@@ -71,71 +46,59 @@ class ConfigTest {
     }
 
     @Test
-    fun storesThePasswordEncrypted() {
-        val store = ConfigStore(folder.root, AesGcmCipher(MemoryKeys()))
+    fun readsWhatVersion13Stored() {
         assertSame(StoredConfig.Missing, store.load())
-        store.save(ConfigParser.parseJson(good.toByteArray()))
-        assertEquals("示例密码-pass", (store.load() as StoredConfig.Ready).config.password)
-        for (file in folder.root.walk().filter(File::isFile)) assertFalse(file.readText().contains("示例密码"))
+        write()
+        val config = (store.load() as StoredConfig.Ready).config
+        assertEquals("https://tvb.example.com:8443/hls/live.m3u8", config.url.toString())
+        assertEquals("viewer", config.username)
+        assertEquals("示例密码-pass", config.password)
+        assertEquals("ServerConfig(redacted)", config.toString())
+        write("")
+        assertSame(StoredConfig.Missing, store.load())
     }
 
     @Test
-    fun keepsDataWhenTheKeystoreIsBusyAndTheAddressWhenTheKeyIsLost() {
-        val keys = MemoryKeys()
-        val store = ConfigStore(folder.root, AesGcmCipher(keys))
-        store.save(ConfigParser.parseJson(good.toByteArray()))
+    fun tellsABusyKeystoreFromALostKey() {
+        write()
         keys.loadError = UnrecoverableKeyException("keystore busy")
         assertTrue(store.load() is StoredConfig.Unavailable)
         keys.loadError = null
         assertTrue(store.load() is StoredConfig.Ready)
-        keys.create()
-        val lost = store.load() as StoredConfig.PasswordLost
-        assertEquals("viewer", lost.username)
-        assertEquals("https://tvb.example.com:8443/hls/live.m3u8", lost.url)
         keys.key = null
-        assertTrue(store.load() is StoredConfig.PasswordLost)
-    }
-
-    @Test
-    fun savingReplacesABrokenKey() {
-        val keys = MemoryKeys()
-        val store = ConfigStore(folder.root, AesGcmCipher(keys))
-        keys.loadError = UnrecoverableKeyException("broken blob")
-        store.save(ConfigParser.parseJson(good.toByteArray()))
-        assertTrue(store.load() is StoredConfig.Ready)
+        assertSame(StoredConfig.Missing, store.load())
     }
 
     @Test
     fun movingThePasswordToAnotherServerMakesItUnreadable() {
-        val store = ConfigStore(folder.root, AesGcmCipher(MemoryKeys()))
-        store.save(ConfigParser.parseJson(good.toByteArray()))
+        write()
         val file = File(folder.root, "server.json")
         file.writeText(file.readText().replace("tvb.example.com", "evil.example.org"))
-        assertTrue(store.load() is StoredConfig.PasswordLost)
+        assertSame(StoredConfig.Missing, store.load())
     }
 
     @Test
-    fun providerOnlyAcceptsWritesAndReportsStatusWithoutSecrets() {
-        val provider = Robolectric.setupContentProvider(ProvisionProvider::class.java)
-        val config = Uri.parse("content://any/config")
-        assertThrows(FileNotFoundException::class.java) { provider.openFile(config, "r") }
-        assertThrows(FileNotFoundException::class.java) { provider.openFile(Uri.parse("content://any/other"), "w") }
-        val status = provider.query(Uri.parse("content://any/status"), null, null, null, null)!!
-        status.moveToFirst()
-        assertEquals("none", status.getString(0))
-        assertEquals("missing", status.getString(1))
-        assertEquals(ConfigParser.MAX_BYTES + 1024, ProvisionProvider.readLimited(ByteArray(100_000).inputStream()).size)
-    }
-
-    @Test
-    fun provisioningStoresAValidFileAndKeepsItWhenTheNextOneIsBad() {
+    fun providerReportsTheBindingAndMakesTheKey() {
         val app = RuntimeEnvironment.getApplication() as TestApp
         val provider = Robolectric.setupContentProvider(ProvisionProvider::class.java)
-        // Robolectric imitates pipes with files, so the descriptor itself is
-        // only checked on a device.
-        fun write(text: String) = provider.accept(text.toByteArray().inputStream())
-        assertEquals("ok", write(good))
-        assertEquals("rejected:NOT_HTTPS", write(good.replace("https", "http")))
-        assertEquals("示例密码-pass", (app.configStore.load() as StoredConfig.Ready).config.password)
+        fun status() = provider.query(Uri.parse("content://any/status"), null, null, null, null)!!.run {
+            moveToFirst()
+            assertEquals(listOf("state", "device", "check_code"), columnNames.toList())
+            List(3, ::getString)
+        }
+        app.pairs.error = UnrecoverableKeyException("keystore busy")
+        assertEquals(listOf("unbound", "", ""), status())
+        assertEquals(0, app.pairs.made)
+        app.pairs.error = null
+        val identity = app.deviceKey.identity()
+        assertEquals(listOf("unbound", identity.id, identity.checkCode), status())
+        app.keys.storeConfig(app.noBackupFilesDir, "https://tvb.example.com:8443/hls/live.m3u8", "viewer", "x")
+        assertEquals("password", status().first())
+        app.state.bound = true
+        assertEquals("bound", status().first())
+        assertEquals(1, app.pairs.made)
+        for (mode in listOf("r", "w")) {
+            assertThrows(FileNotFoundException::class.java) { provider.openFile(Uri.parse("content://any/config"), mode) }
+        }
     }
 }

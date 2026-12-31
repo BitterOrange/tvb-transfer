@@ -4,17 +4,26 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
-// Release signing material never lives in the repository. Each value comes from
-// an environment variable or from ~/.gradle/gradle.properties.
-fun signingValue(environment: String, property: String): String? =
+// Release signing material and the server never live in the repository. Each value
+// comes from an environment variable or from ~/.gradle/gradle.properties.
+fun privateValue(environment: String, property: String): String? =
     providers.environmentVariable(environment).orElse(providers.gradleProperty(property)).orNull
         ?.takeIf { it.isNotBlank() }
 
-val keystorePath = signingValue("LIVE_LAUNCHER_KEYSTORE", "liveLauncher.keystore")
-val keystorePassword = signingValue("LIVE_LAUNCHER_KEYSTORE_PASSWORD", "liveLauncher.keystorePassword")
-val signingAlias = signingValue("LIVE_LAUNCHER_KEY_ALIAS", "liveLauncher.keyAlias")
-val signingPassword = signingValue("LIVE_LAUNCHER_KEY_PASSWORD", "liveLauncher.keyPassword") ?: keystorePassword
+val keystorePath = privateValue("LIVE_LAUNCHER_KEYSTORE", "liveLauncher.keystore")
+val keystorePassword = privateValue("LIVE_LAUNCHER_KEYSTORE_PASSWORD", "liveLauncher.keystorePassword")
+val signingAlias = privateValue("LIVE_LAUNCHER_KEY_ALIAS", "liveLauncher.keyAlias")
+val signingPassword = privateValue("LIVE_LAUNCHER_KEY_PASSWORD", "liveLauncher.keyPassword") ?: keystorePassword
 val canSignRelease = keystorePath != null && keystorePassword != null && signingAlias != null
+
+// The only server this app talks to. The message leaves the value out, because
+// build logs are public.
+val origin = privateValue("LIVE_LAUNCHER_ORIGIN", "liveLauncher.origin") ?: "tvb.example.com:8443"
+val label = "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+val originPattern = Regex("""$label(\.$label)*(:(\d{1,5}))?""")
+if (originPattern.matchEntire(origin)?.let { it.groupValues[5].ifEmpty { "443" }.toInt() in 1..65535 } != true) {
+    throw GradleException("liveLauncher.origin must look like tvb.example.com:8443, in lower case and without https://")
+}
 
 // The release workflow passes the version of the tag. The code follows from the
 // name, so that a newer version always installs over an older one.
@@ -33,6 +42,8 @@ android {
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersion
+        buildConfigField("String", "ORIGIN", "\"$origin\"")
+        manifestPlaceholders["origin"] = origin
     }
 
     signingConfigs {

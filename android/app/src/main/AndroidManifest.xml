@@ -23,8 +23,10 @@
         android:supportsRtl="false"
         android:theme="@style/Theme.LiveLauncher">
 
-        <!-- The launcher activity has to be exported, so it ignores every extra.
-             Configuration is only accepted by ProvisionProvider. -->
+        <!-- Read by .github/scripts/check-apk.sh. -->
+        <meta-data android:name="io.github.bitterorange.livelauncher.ORIGIN" android:value="${origin}" />
+
+        <!-- The launcher activity has to be exported, so it ignores every extra. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|locale|layoutDirection|fontScale|colorMode|touchscreen"
@@ -32,7 +34,6 @@
             android:launchMode="singleTask"
             android:resizeableActivity="false"
             android:screenOrientation="landscape"
-            android:windowSoftInputMode="adjustPan"
             tools:ignore="DiscouragedApi">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

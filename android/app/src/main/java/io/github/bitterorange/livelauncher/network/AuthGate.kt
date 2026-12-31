@@ -17,7 +17,8 @@ class AuthGate(
 ) {
     enum class Reason { UNAUTHORIZED, RATE_LIMITED }
 
-    data class State(val reason: Reason?, val until: Long, val rejections: Int)
+    /** [limitedUntil] is never later than [until]. It outlives a longer wait after a rejection. */
+    data class State(val reason: Reason?, val until: Long, val rejections: Int, val limitedUntil: Long = 0)
 
     /** Survives a crash restart, so a crash loop cannot spend the login budget. */
     interface Store {
@@ -38,6 +39,10 @@ class AuthGate(
     @Synchronized
     fun remainingMs(): Long = if (state.reason == null) 0 else (state.until - now()).coerceAtLeast(0)
 
+    /** The part of the wait that holds for every login, also for one that was not rejected. */
+    @Synchronized
+    fun limitedMs(): Long = (state.limitedUntil - now()).coerceAtLeast(0)
+
     @Synchronized
     fun onUnauthorized() {
         // Parallel requests rejected together are one failed login.
@@ -50,7 +55,9 @@ class AuthGate(
     @Synchronized
     fun onRateLimited(retryAfterSeconds: Long?) {
         val seconds = (retryAfterSeconds ?: DEFAULT_RETRY_AFTER_S).coerceIn(1, MAX_RETRY_AFTER_S)
-        close(Reason.RATE_LIMITED, seconds * 1000 + jitter(JITTER_MS), state.rejections)
+        val delay = seconds * 1000 + jitter(JITTER_MS)
+        if (now() + delay > state.limitedUntil) state = state.copy(limitedUntil = now() + delay)
+        close(Reason.RATE_LIMITED, delay, state.rejections)
     }
 
     @Synchronized
@@ -59,15 +66,16 @@ class AuthGate(
         if (remainingMs() == 0L && state != OPEN) update(OPEN)
     }
 
-    /** New credentials may be tried at once, but never during a rate limit. */
+    /** Another login may be tried at once, but never during a rate limit. */
     @Synchronized
     fun onCredentialsChanged() {
-        if (state.reason != Reason.RATE_LIMITED || remainingMs() == 0L) update(OPEN)
+        update(if (limitedMs() == 0L) OPEN else state.copy(reason = Reason.RATE_LIMITED, until = state.limitedUntil))
     }
 
     private fun close(reason: Reason, delay: Long, rejections: Int) {
         val until = now() + delay
-        if (until > state.until || remainingMs() == 0L) update(State(reason, until, rejections))
+        val longer = until > state.until || remainingMs() == 0L
+        update(if (longer) State(reason, until, rejections, state.limitedUntil) else state)
     }
 
     private fun update(next: State) {

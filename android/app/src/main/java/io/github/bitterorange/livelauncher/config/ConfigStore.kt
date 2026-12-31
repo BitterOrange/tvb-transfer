@@ -8,11 +8,8 @@ import org.json.JSONException
 import org.json.JSONObject
 
 sealed interface StoredConfig {
-    /** Nothing was ever configured. */
+    /** Nothing was ever configured, or the password is gone for good. */
     data object Missing : StoredConfig
-
-    /** The password is gone for good, but the address and username are known. */
-    class PasswordLost(val url: String, val username: String) : StoredConfig
 
     /** Storage or keystore did not answer; try again later and keep the data. */
     class Unavailable(val cause: Exception) : StoredConfig
@@ -21,9 +18,9 @@ sealed interface StoredConfig {
 }
 
 /**
- * Keeps one configuration. The address and username are stored readable so that
- * only the password has to be typed again if the keystore key is ever lost; both
- * are bound to the encrypted password as associated data.
+ * Reads the address and password that versions up to 1.3 stored. The way back
+ * while devices are being bound: nothing is ever written here. Address and
+ * username are bound to the encrypted password as associated data.
  */
 class ConfigStore(directory: File, private val cipher: SecretCipher) {
     private val file = AtomicFile(File(directory, "server.json"))
@@ -46,39 +43,19 @@ class ConfigStore(directory: File, private val cipher: SecretCipher) {
             val password = cipher.open(secret, context(url, username)).toString(Charsets.UTF_8)
             StoredConfig.Ready(ConfigParser.create(url, username, password))
         } catch (_: SecretLostException) {
-            StoredConfig.PasswordLost(url, username)
+            StoredConfig.Missing
         } catch (_: JSONException) {
-            StoredConfig.PasswordLost(url, username)
+            StoredConfig.Missing
         } catch (_: IllegalArgumentException) {
-            StoredConfig.PasswordLost(url, username)
+            StoredConfig.Missing
         } catch (_: ConfigException) {
-            StoredConfig.PasswordLost(url, username)
+            StoredConfig.Missing
         } catch (error: Exception) {
             StoredConfig.Unavailable(error)
         }
     }
 
-    @Synchronized
-    fun save(config: ServerConfig) {
-        val url = config.url.toString()
-        val secret = cipher.seal(config.password.toByteArray(), context(url, config.username))
-        val record = JSONObject()
-            .put(URL, url)
-            .put(USERNAME, config.username)
-            .put(IV, encode(secret.iv))
-            .put(PASSWORD, encode(secret.ciphertext))
-        val stream = file.startWrite()
-        try {
-            stream.write(record.toString().toByteArray())
-            file.finishWrite(stream)
-        } catch (error: Exception) {
-            file.failWrite(stream)
-            throw error
-        }
-    }
-
     private fun context(url: String, username: String) = "$url\n$username".toByteArray()
-    private fun encode(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
     private fun decode(text: String): ByteArray = Base64.getDecoder().decode(text)
 
     private companion object {

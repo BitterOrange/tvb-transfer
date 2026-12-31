@@ -6,6 +6,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistTracker
 import androidx.media3.exoplayer.source.BehindLiveWindowException
+import io.github.bitterorange.livelauncher.device.DeviceAnswerException
+import io.github.bitterorange.livelauncher.device.KeyUnavailableException
 import io.github.bitterorange.livelauncher.network.AuthGate
 import io.github.bitterorange.livelauncher.network.GateClosedException
 import java.io.EOFException
@@ -54,6 +56,8 @@ enum class Failure {
                         403 -> STALE_ASSET
                         else -> SERVER
                     }
+                    is DeviceAnswerException -> return SERVER
+                    is KeyUnavailableException -> return OTHER
                     is BehindLiveWindowException, is HlsPlaylistTracker.PlaylistResetException -> return BEHIND_LIVE
                     is HlsPlaylistTracker.PlaylistStuckException -> return STUCK
                     is CertificateNotYetValidException -> return CLOCK

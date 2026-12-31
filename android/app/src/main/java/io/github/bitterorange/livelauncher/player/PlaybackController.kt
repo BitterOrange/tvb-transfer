@@ -22,9 +22,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import io.github.bitterorange.livelauncher.config.ServerConfig
 import io.github.bitterorange.livelauncher.config.StoredConfig
+import io.github.bitterorange.livelauncher.device.DeviceAnswerException
+import io.github.bitterorange.livelauncher.device.DeviceSession
+import io.github.bitterorange.livelauncher.device.KeyUnavailableException
+import io.github.bitterorange.livelauncher.device.NotBoundException
 import io.github.bitterorange.livelauncher.network.AuthGate
 import io.github.bitterorange.livelauncher.network.RelayHttp
+import io.github.bitterorange.livelauncher.network.sameOriginAs
+import java.io.IOException
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeoutException
+import kotlin.reflect.KMutableProperty0
+import okhttp3.Credentials
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 
 /** What the screen should say. [failure] is null while things are merely slow. */
@@ -34,9 +44,14 @@ sealed interface PlaybackStatus {
     data object Connecting : PlaybackStatus
     data object Buffering : PlaybackStatus
 
-    /** Stored settings cannot be read right now; nobody has to do anything. */
+    /** The first answer is not there yet; nobody has to do anything. */
     data object Starting : PlaybackStatus
+
+    /** The television has to be bound by somebody with a phone. */
     data object NeedsSetup : PlaybackStatus
+
+    /** The keystore does not answer, so nobody knows whether the television is bound. */
+    data object KeystoreSilent : PlaybackStatus
     data class Waiting(val failure: Failure, val seconds: Int, val failingForMs: Long) : PlaybackStatus
 }
 
@@ -48,10 +63,17 @@ sealed interface PlaybackStatus {
 class PlaybackController(
     private val context: Context,
     private val gate: AuthGate,
+    private val session: DeviceSession,
+    /** Remembers over restarts whether the server knew this device. */
+    private val bound: KMutableProperty0<Boolean>,
+    /** Remembers over restarts whether the old password was of no use the last time. */
+    private val passwordFails: KMutableProperty0<Boolean>,
+    /** The address and password from before devices were bound. */
     private val loadConfig: () -> StoredConfig,
+    /** For keystore work and other short tasks, never for the network. */
     private val background: Executor,
     private val audioPreference: () -> AudioPreference?,
-    private val baseClient: OkHttpClient = OkHttpClient(),
+    private val baseClient: OkHttpClient,
     private val buildPlayer: (Context) -> ExoPlayer = { ExoPlayer.Builder(it, VideoRenderers(it)).build() },
     /** The keystore never answered. Only a new process gets a new connection to it. */
     private val onHung: () -> Unit = { Process.killProcess(Process.myPid()) },
@@ -78,18 +100,34 @@ class PlaybackController(
         private set
     var lastErrorSummary: String = ""
         private set
-    var configuredHost: String = ""
-        private set
 
-    private var client: OkHttpClient? = null
-    private var activeConfig: ServerConfig? = null
+    private class Access(val url: HttpUrl, val client: OkHttpClient, val isToken: Boolean)
 
-    /** Outdates results of configuration loads that are still running. */
+    /** How the server is reached; null until that has been decided, and after the old password was refused. */
+    private var access: Access? = null
+
+    /** Outdates answers that are still on their way. */
     private var generation = 0
-    private var loadingConfig = false
+
+    /** The start of playback is being prepared. */
+    private var loading = false
     private var attemptActive = false
+
+    /** A token is being asked for, at a start or while something plays. */
+    private var asking = false
+    private var askedAt = 0L
     private var configFailures = 0
-    private var loadStartedAt = 0L
+    private var configLoadSince = C.TIME_UNSET
+    private var setupSince = C.TIME_UNSET
+
+    /** When the server last said that it does not know this device. */
+    private var unboundAt = C.TIME_UNSET
+
+    /** An old address that leads nowhere is not tried again before. */
+    private var oldServerRetryAt = 0L
+
+    /** The next try while nothing can be played and no [schedule] applies. */
+    private var recheckAt = 0L
 
     private var lastPosition = C.TIME_UNSET
     private var lastProgressAt = 0L
@@ -124,43 +162,32 @@ class PlaybackController(
         if (!owners.remove(owner) || owners.isNotEmpty()) return false
         handler.removeCallbacksAndMessages(null)
         unregisterNetworkCallback()
-        generation++
-        loadingConfig = false
+        forgetAnswers()
+        session.abandon()
+        setupSince = C.TIME_UNSET
         releasePlayer()
         // Sockets do not survive standby; do not wait for them to time out.
-        client?.let { stale -> background.execute { stale.connectionPool.evictAll() } }
+        dropConnections()
         setStatus(PlaybackStatus.Idle)
         return true
     }
 
     /** Safe to call at any time: does nothing while playing or waiting. */
     fun ensurePlaying() {
-        if (owners.isEmpty() || loadingConfig) return
+        if (owners.isEmpty() || loading) return
         if (attemptActive) {
             player?.playWhenReady = true
             return
         }
-        val wait = maxOf(schedule.remainingMs, gate.remainingMs())
-        if (wait > 0) {
+        if (maxOf(schedule.remainingMs, gateMs()) > 0) {
             if (schedule.failure == null) {
                 // The process restarted during a login wait.
-                schedule.onFailure(gateFailure(), gate.remainingMs())
+                schedule.onFailure(gateFailure(), gateMs())
             }
             showWaiting()
             return
         }
         attempt()
-    }
-
-    fun onConfigSaved() {
-        generation++
-        loadingConfig = false
-        activeConfig = null
-        client = null
-        configFailures = 0
-        schedule.onStable()
-        releasePlayer()
-        ensurePlaying()
     }
 
     /** The clock was set; a certificate problem may be gone. */
@@ -203,54 +230,162 @@ class PlaybackController(
     }
 
     private fun attempt() {
-        val known = activeConfig
-        if (known != null) {
-            open(known)
-            return
+        access?.let { return open(it) }
+        loading = true
+        if (!asking) ask()
+        showLoading()
+    }
+
+    /** A refused login is no reason to wait with the question for a token. */
+    private fun gateMs(): Long =
+        if (access == null && gate.closedReason() == AuthGate.Reason.UNAUTHORIZED) gate.limitedMs() else gate.remainingMs()
+
+    /** Without this a slow answer would look like a dead, black screen. */
+    private fun showLoading() = setStatus(
+        when (status) {
+            PlaybackStatus.Idle -> PlaybackStatus.Starting
+            PlaybackStatus.Starting, PlaybackStatus.NeedsSetup, PlaybackStatus.KeystoreSilent -> status
+            else -> PlaybackStatus.Connecting
+        },
+    )
+
+    /** Asks for a token. Never disturbs what is on the screen. */
+    private fun ask() {
+        asking = true
+        askedAt = now()
+        val expected = generation
+        val old = session.token
+        baseClient.dispatcher.executorService.execute {
+            val error = try {
+                session.renew(old)
+                null
+            } catch (error: IOException) {
+                error
+            }
+            handler.post { if (generation == expected) onAnswer(error) }
         }
-        // Without this a slow keystore would look like a dead, black screen.
-        if (status == PlaybackStatus.Idle) setStatus(PlaybackStatus.Starting)
-        loadingConfig = true
-        loadStartedAt = now()
-        val expected = ++generation
+    }
+
+    private fun onAnswer(error: IOException?) {
+        asking = false
+        when {
+            error == null -> onBound()
+            error is NotBoundException -> onUnbound()
+            // Something plays or the old password is being read; there is time to ask again.
+            !loading || configLoadSince != C.TIME_UNSET -> Unit
+            bound.get() -> loginFailed(error)
+            else -> loadOldConfig(error)
+        }
+    }
+
+    private fun onBound() {
+        // A refusal of the old password says nothing about the token.
+        if (!bound.get()) gate.onCredentialsChanged()
+        remember(true)
+        if (access?.isToken == true) return
+        forgetAnswers() // The old password may still be on its way.
+        schedule.onStable()
+        access = Access(
+            session.origin.newBuilder().encodedPath("/hls/live.m3u8").build(),
+            RelayHttp.client(session.origin, session::authorization, gate, baseClient),
+            isToken = true,
+        )
+        configFailures = 0
+        attemptActive = false
+        ensurePlaying()
+    }
+
+    private fun onUnbound() {
+        remember(false)
+        unboundAt = now()
+        if (access?.isToken == false) return // The old password still plays.
+        forgetAnswers()
+        access = null
+        schedule.onStable() // The server answers, so earlier troubles are over.
+        releasePlayer()
+        loadOldConfig(null)
+    }
+
+    /** [cause] tells why there is no token; null if the server does not know this device. */
+    private fun loadOldConfig(cause: IOException?) {
+        loading = true
+        configLoadSince = now()
+        showLoading()
+        val expected = generation
         background.execute {
             val stored = loadConfig()
-            handler.post { if (generation == expected) onConfigLoaded(stored) }
+            handler.post { if (generation == expected) onConfigLoaded(stored, cause) }
         }
     }
 
-    private fun onConfigLoaded(stored: StoredConfig) {
-        loadingConfig = false
-        when (stored) {
-            is StoredConfig.Ready -> {
-                configFailures = 0
-                activeConfig = stored.config
-                configuredHost = stored.config.url.host
-                client = RelayHttp.client(stored.config, gate, baseClient)
-                open(stored.config)
+    private fun onConfigLoaded(stored: StoredConfig, cause: IOException?) {
+        loading = false
+        configLoadSince = C.TIME_UNSET
+        // A password that was just refused is as good as none until the gate opens again.
+        val refused = gate.closedReason() == AuthGate.Reason.UNAUTHORIZED || now() < oldServerRetryAt
+        when {
+            stored is StoredConfig.Ready && !refused -> usePassword(stored.config)
+            cause != null -> loginFailed(cause)
+            // The device key works. A password that stays unreadable must not hide that somebody has to bind.
+            stored is StoredConfig.Unavailable && configFailures < KEYSTORE_TRIES - 1 -> keystoreFailed(stored.cause)
+            else -> {
+                if (stored !is StoredConfig.Unavailable) configFailures = 0
+                askForBinding()
             }
-            is StoredConfig.Unavailable -> {
-                lastErrorSummary = stored.cause.javaClass.simpleName
-                val delay = CONFIG_RETRY_MS[configFailures.coerceAtMost(CONFIG_RETRY_MS.lastIndex)]
-                configFailures++
-                // Keep trying, but do not promise a recovery that may never come.
-                setStatus(if (configFailures < 5) PlaybackStatus.Starting else PlaybackStatus.NeedsSetup)
-                handler.postDelayed(::ensurePlaying, delay)
-            }
-            is StoredConfig.PasswordLost, StoredConfig.Missing -> setStatus(PlaybackStatus.NeedsSetup)
         }
     }
 
-    private fun open(config: ServerConfig) {
+    private fun usePassword(config: ServerConfig) {
+        configFailures = 0
+        val basic = Credentials.basic(config.username, config.password, Charsets.UTF_8)
+        val client = RelayHttp.client(config.url, { rejected -> basic.takeIf { rejected == null } }, gate, baseClient)
+        access = Access(config.url, client, isToken = false)
+        ensurePlaying()
+    }
+
+    private fun askForBinding() {
+        if (setupSince == C.TIME_UNSET) setupSince = now()
+        recheckAt = now() + setupRecheckMs()
+        setStatus(PlaybackStatus.NeedsSetup)
+        notifyListeners() // The device may have a new key since the last time.
+    }
+
+    private fun setupRecheckMs() = if (now() - setupSince < SETUP_FAST_MS) SETUP_RECHECK_MS else SLOW_RECHECK_MS
+
+    private fun loginFailed(error: IOException) {
+        loading = false
+        if (error is KeyUnavailableException) keystoreFailed(error) else recover(Failure.of(error), error)
+    }
+
+    private fun keystoreFailed(error: Exception) {
+        lastErrorSummary = summarize(Failure.OTHER, error)
+        recheckAt = now() + CONFIG_RETRY_MS[configFailures.coerceAtMost(CONFIG_RETRY_MS.lastIndex)]
+        configFailures++
+        // Keep trying, but do not promise a recovery that may never come.
+        if (configFailures >= KEYSTORE_TRIES) setStatus(PlaybackStatus.KeystoreSilent) else showLoading()
+    }
+
+    private fun remember(value: Boolean) {
+        if (bound.get() != value) bound.set(value)
+    }
+
+    private fun forgetAnswers() {
+        generation++
+        asking = false
+        loading = false
+        configLoadSince = C.TIME_UNSET
+    }
+
+    private fun open(access: Access) {
         val current = player ?: createPlayer().also { player = it }
         val item = MediaItem.Builder()
-            .setUri(config.url.toString())
+            .setUri(access.url.toString())
             // Fixed speed: the relay already chooses a safe distance to live.
             .setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build(),
             )
             .build()
-        val source = HlsMediaSource.Factory(OkHttpDataSource.Factory(checkNotNull(client)))
+        val source = HlsMediaSource.Factory(OkHttpDataSource.Factory(access.client))
             .setLoadErrorHandlingPolicy(RelayLoadPolicy(gate))
             .createMediaSource(item)
         attemptActive = true
@@ -273,7 +408,15 @@ class PlaybackController(
             /* handleAudioFocus = */ true,
         )
         addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) = fail(Failure.of(error), error)
+            override fun onPlayerError(error: PlaybackException) {
+                val causes = generateSequence<Throwable>(error) { it.cause }.take(16)
+                val silent = causes.firstNotNullOfOrNull { it as? KeyUnavailableException }
+                when {
+                    causes.any { it is NotBoundException } -> if (attemptActive) onUnbound()
+                    silent != null -> if (attemptActive) onKeyUnavailable(silent)
+                    else -> fail(Failure.of(error), error)
+                }
+            }
             override fun onPlaybackStateChanged(playbackState: Int) = refreshStatus()
             override fun onTracksChanged(tracks: Tracks) {
                 applyAudioPreference()
@@ -284,28 +427,59 @@ class PlaybackController(
 
     private fun fail(kind: Failure, error: Throwable?) {
         if (!attemptActive) return
+        val old = access?.takeIf { !it.isToken }
+        val gone = old != null && isGone(old, kind)
+        if (gone) oldServerRetryAt = now() + SLOW_RECHECK_MS
+        if (old != null && (gone || kind == Failure.UNAUTHORIZED)) {
+            // The next answer about this device tells whether it has to be bound.
+            if (!passwordFails.get()) passwordFails.set(true)
+            lastErrorSummary = summarize(kind, error)
+            dropAccess()
+            ensurePlaying()
+        } else {
+            recover(kind, error)
+        }
+    }
+
+    /** The old address may no longer exist, while the server of this app answers. */
+    private fun isGone(old: Access, kind: Failure): Boolean {
+        if (old.url.sameOriginAs(session.origin)) return false
+        if (kind != Failure.NETWORK && kind != Failure.SERVER && kind != Failure.TLS && kind != Failure.STUCK) return false
+        return passwordFails.get() || schedule.failure != null && unboundAt >= schedule.failingSince
+    }
+
+    /** The token has ended and the keystore gives no signature for a new one. */
+    private fun onKeyUnavailable(error: KeyUnavailableException) {
+        dropAccess()
+        loginFailed(error)
+    }
+
+    private fun dropAccess() {
+        access = null
+        attemptActive = false
+        player?.stop()
+    }
+
+    private fun recover(kind: Failure, error: Throwable?) {
         attemptActive = false
         lastErrorSummary = summarize(kind, error)
-        schedule.onFailure(kind, gate.remainingMs())
+        schedule.onFailure(kind, gateMs())
         if (kind == Failure.DECODER || kind == Failure.OTHER || kind == Failure.STUCK) {
             releasePlayer() // A new player also gets new decoders and surfaces.
         } else {
             player?.stop()
         }
-        if (kind == Failure.STUCK || kind == Failure.NETWORK) {
-            client?.let { stale -> background.execute { stale.connectionPool.evictAll() } }
-        }
+        if (kind == Failure.STUCK || kind == Failure.NETWORK) dropConnections()
         ensurePlaying()
     }
 
-    private fun gateFailure(): Failure = when (gate.closedReason()) {
-        AuthGate.Reason.RATE_LIMITED -> Failure.RATE_LIMITED
-        else -> Failure.UNAUTHORIZED
-    }
+    private fun dropConnections() = background.execute { baseClient.connectionPool.evictAll() }
+
+    private fun gateFailure(): Failure = if (gate.limitedMs() > 0) Failure.RATE_LIMITED else Failure.UNAUTHORIZED
 
     private fun retrySooner() {
-        if (owners.isEmpty() || attemptActive || loadingConfig) return
-        schedule.shorten(gate.remainingMs())
+        if (owners.isEmpty() || attemptActive || loading) return
+        schedule.shorten(gateMs())
         ensurePlaying()
     }
 
@@ -317,15 +491,18 @@ class PlaybackController(
     }
 
     private fun tick() {
+        val configLoadMs = if (configLoadSince == C.TIME_UNSET) 0 else now() - configLoadSince
+        val playable = status == PlaybackStatus.Playing || access?.isToken == false
+        if (configLoadMs >= HUNG_MS || session.keystoreBusyMs >= HUNG_MS && !playable) return onHung()
+        if (loading && configLoadSince == C.TIME_UNSET && !bound.get() && session.keystoreBusyMs >= KEY_PATIENCE_MS) {
+            loadOldConfig(KeyUnavailableException(TimeoutException())) // A later answer still counts.
+        }
+        askInBackground()
         val current = player
         if (!attemptActive || current == null) {
-            val sinceLoad = now() - loadStartedAt
-            when {
-                loadingConfig -> if (sinceLoad >= HUNG_MS) onHung()
-                status is PlaybackStatus.Waiting -> ensurePlaying()
-                // A keystore that failed at boot may have been read as "no password".
-                status == PlaybackStatus.NeedsSetup && sinceLoad >= RECHECK_MS -> ensurePlaying()
-            }
+            // A keystore that failed at boot may have been read as "no password",
+            // so everything is looked at again while the binding screen is shown.
+            if (status is PlaybackStatus.Waiting || access == null && now() >= recheckAt) ensurePlaying()
             return
         }
         val time = now()
@@ -341,6 +518,8 @@ class PlaybackController(
             lastPosition != C.TIME_UNSET && position > lastPosition
         if (moved) {
             lastProgressAt = time
+            setupSince = C.TIME_UNSET
+            if (access?.isToken == false && passwordFails.get()) passwordFails.set(false)
             if (progressSince == C.TIME_UNSET) progressSince = time
             if (time - progressSince >= STABLE_MS) schedule.onStable()
         } else if (patient) {
@@ -353,6 +532,18 @@ class PlaybackController(
         // only one job, so ask for it again; setting the flag does that.
         if (!current.playWhenReady || (suppressed && !patient)) current.playWhenReady = true
         if (time - lastProgressAt >= STUCK_MS) fail(Failure.STUCK, null) else refreshStatus()
+    }
+
+    /** For a renewal in time, or for the end of the old password. A start asks by itself. */
+    private fun askInBackground() {
+        val current = access ?: return
+        if (asking) return
+        val due = if (current.isToken) {
+            attemptActive && session.isRenewalDue && now() - askedAt >= RENEWAL_RETRY_MS
+        } else {
+            now() - askedAt >= if (status == PlaybackStatus.NeedsSetup) setupRecheckMs() else SLOW_RECHECK_MS
+        }
+        if (due) ask()
     }
 
     /**
@@ -372,6 +563,8 @@ class PlaybackController(
         setStatus(
             when {
                 current.playbackState == Player.STATE_READY && stalledFor < QUIET_MS -> PlaybackStatus.Playing
+                // The old password is tried again; most likely it is refused again.
+                status == PlaybackStatus.NeedsSetup && access?.isToken == false -> PlaybackStatus.NeedsSetup
                 // Short gaps need no message; long ones do.
                 stalledFor < QUIET_MS && status == PlaybackStatus.Playing -> PlaybackStatus.Playing
                 lastPosition != C.TIME_UNSET -> PlaybackStatus.Buffering
@@ -381,7 +574,7 @@ class PlaybackController(
     }
 
     private fun showWaiting() {
-        val wait = maxOf(schedule.remainingMs, gate.remainingMs())
+        val wait = maxOf(schedule.remainingMs, gateMs())
         val seconds = ((wait + 999) / 1000).toInt()
         setStatus(PlaybackStatus.Waiting(schedule.failure ?: Failure.OTHER, seconds, now() - schedule.failingSince))
     }
@@ -407,6 +600,7 @@ class PlaybackController(
     private fun registerNetworkCallback() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                oldServerRetryAt = 0
                 if (schedule.failure == Failure.NETWORK || schedule.failure == Failure.CLOCK) retrySooner()
             }
         }
@@ -431,14 +625,20 @@ class PlaybackController(
         private const val STABLE_MS = 60_000L
         private const val SUPPRESSED_MS = 30_000L
         private const val HUNG_MS = 30_000L
-        private const val RECHECK_MS = 60_000L
+        private const val KEY_PATIENCE_MS = 5_000L
+        private const val KEYSTORE_TRIES = 5
+        private const val RENEWAL_RETRY_MS = 30_000L
+        private const val SETUP_RECHECK_MS = 10_000L
+        private const val SETUP_FAST_MS = 15 * 60_000L
+        private const val SLOW_RECHECK_MS = 60_000L
         private val CONFIG_RETRY_MS = longArrayOf(1_000, 2_000, 5_000, 15_000, 30_000)
 
         /** Class names and codes only; messages can contain signed addresses. */
         internal fun summarize(kind: Failure, error: Throwable?): String {
             val code = (error as? PlaybackException)?.errorCodeName
-            val root = error?.let { generateSequence(it) { cause -> cause.cause }.take(16).last().javaClass.simpleName }
-            return listOfNotNull(kind.name, code, root).joinToString(" / ")
+            val root = error?.let { generateSequence(it) { cause -> cause.cause }.take(16).last() }
+            val answer = (root as? DeviceAnswerException)?.code
+            return listOfNotNull(kind.name, code, root?.javaClass?.simpleName, answer).joinToString(" / ")
         }
     }
 }
