@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>直播桌面设置</title>
+<style>
+body { font: 18px/1.6 system-ui, sans-serif; max-width: 34em; margin: 0 auto; padding: 16px; background: #101418; color: #eee; }
+h1 { font-size: 24px; } h2 { font-size: 20px; margin-top: 32px; }
+button { font: inherit; width: 100%; padding: 14px; margin: 8px 0; border: 0; border-radius: 10px; background: #2f7df6; color: #fff; }
+button.quiet { background: #333b45; } button:disabled { opacity: .5; }
+input { font: 32px/1.4 monospace; letter-spacing: 8px; width: 100%; box-sizing: border-box; padding: 8px; text-align: center; border-radius: 10px; border: 1px solid #666; background: #1b2128; color: #fff; }
+textarea { font: 14px/1.4 monospace; width: 100%; height: 7em; box-sizing: border-box; background: #1b2128; color: #ddd; border: 1px solid #444; border-radius: 10px; padding: 8px; }
+#state { padding: 12px; border-radius: 10px; background: #1f2a36; white-space: pre-line; }
+[hidden] { display: none; }
+</style>
+<h1>把直播桌面设为默认桌面</h1>
+<p id="state">正在连接电视…</p>
+<section id="pair" hidden>
+  <ol>
+    <li>在电视的“开发者选项”中打开“无线调试”。</li>
+    <li>进入“无线调试”，选择“使用配对码配对设备”。</li>
+    <li>电视上的窗口不要关，把 6 位配对码填在这里。</li>
+  </ol>
+  <form id="form">
+    <input id="code" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="配对码" required>
+    <button>配对</button>
+  </form>
+</section>
+<section id="choose" hidden>
+  <button id="disable">停用原来的桌面，改用直播桌面</button>
+  <button id="risk" hidden>我知道可能要重新连接 Wi-Fi，继续</button>
+  <button id="restore" class="quiet">恢复原来的桌面</button>
+</section>
+<h2>有电脑也可以用命令</h2>
+<p>电脑先用 adb 连上电视。停用：</p>
+<textarea readonly id="c1">{{DISABLE}}</textarea>
+<button class="quiet" data-copy="c1">复制停用命令</button>
+<p>恢复：</p>
+<textarea readonly id="c2">{{RESTORE}}</textarea>
+<button class="quiet" data-copy="c2">复制恢复命令</button>
+<script>
+const $ = id => document.getElementById(id);
+let busy = false;
+function show(s) {
+  $('state').textContent = s.text;
+  $('pair').hidden = s.step !== 'pair';
+  $('choose').hidden = s.step !== 'choose';
+  $('risk').hidden = !s.risk;
+  $('disable').hidden = s.risk;
+  for (const b of document.querySelectorAll('section button')) b.disabled = s.busy;
+}
+async function ask(path, fields) {
+  const options = fields ? {method: 'POST', body: new URLSearchParams(fields)} : {};
+  const reply = await fetch(path, options);
+  if (!reply.ok) throw 0;
+  show(await reply.json());
+}
+async function poll() {
+  try { if (!busy) await ask('status'); }
+  catch { $('state').textContent = '与电视的连接断开了。如果电视已回到直播画面，可以关闭本页；否则请在电视上重新打开“设为默认桌面”并重新扫码。'; }
+  setTimeout(poll, 1500);
+}
+async function act(path, fields) {
+  busy = true;
+  try { await ask(path, fields); } catch {} finally { busy = false; }
+}
+$('form').onsubmit = e => { e.preventDefault(); act('pair', {code: $('code').value}); $('code').value = ''; };
+$('disable').onclick = () => confirm('确定停用原来的桌面吗？之后按 Home 键会进入直播桌面。') && act('disable', {});
+$('risk').onclick = () => act('disable', {risk: '1'});
+$('restore').onclick = () => confirm('确定恢复原来的桌面吗？') && act('restore', {});
+for (const b of document.querySelectorAll('[data-copy]')) b.onclick = () => {
+  const t = $(b.dataset.copy); t.focus(); t.select(); t.setSelectionRange(0, t.value.length);
+  const text = b.textContent;
+  b.textContent = document.execCommand('copy') ? '已复制' : '请长按上面的文字复制';
+  setTimeout(() => { b.textContent = text; }, 2000);
+};
+poll();
+</script>
+</html>

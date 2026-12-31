@@ -69,6 +69,7 @@ class MainActivityTest {
 
     @Test
     fun ordinaryAndUnknownKeysDoNothing() {
+        app.state.crashes.unfinishedStarts = 3 // Without a configuration OK would open the menu.
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val volume = setOf(24, 25, 164)
         for (keyCode in 1..KeyEvent.getMaxKeyCode()) {
@@ -96,7 +97,19 @@ class MainActivityTest {
     }
 
     @Test
+    fun okOpensTheMenuWhileNothingIsSetUp() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle(0)
+        val downTime = SystemClock.uptimeMillis()
+        activity.key(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN, downTime)
+        assertTrue(activity.panelVisible())
+        activity.key(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, downTime)
+        assertTrue("the same press must not choose the first entry", activity.panelVisible())
+    }
+
+    @Test
     fun releasingOkEarlyDoesNotOpenIt() {
+        app.state.crashes.unfinishedStarts = 3
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         for (each in code) activity.key(each, KeyEvent.ACTION_DOWN)
         activity.key(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN)
