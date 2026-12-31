@@ -416,6 +416,55 @@ func TestSetupRestoresCertificateAfterDomainChange(t *testing.T) {
 	}
 }
 
+func TestSetupEnablesDisabledAccount(t *testing.T) {
+	t.Parallel()
+	rig := newSetupRig(t)
+	path := filepath.Join(rig.dir, ".users.json")
+	writeAccountFixture(t, path, authUser{Username: "viewer", PasswordHash: accountTestHash(t), Disabled: true})
+	err := rig.execute(t, join([2]string{"安装在这里", ""}, setupSettings, setupSecrets, [2]string{"用户名", ""}, [2]string{"被停用", "y"},
+		setupAccount[1:], [2]string{"安装并启动", ""})...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, rig.output)
+	}
+}
+
+func TestSetupAllowsOtherDevicesOnRunningService(t *testing.T) {
+	rig := newSetupRig(t)
+	rig.service = &installedService{running: true}
+	rig.values = defaultFileConfig()
+	rig.values.ListenHost, rig.values.ListenPort = "127.0.0.1", rig.port
+	rig.saved, rig.configPath = rig.values, filepath.Join(rig.dir, "config.json")
+	occupied, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", rig.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	s := &script{t: t, answers: [][2]string{{"域名", "tv.example.org"}, {"只允许本机", ""}, {"本机端口", ""}, {"公网端口", ""}, {"代理", ""}, {"画质", ""}}}
+	rig.prompt = s.prompter()
+	if err := rig.askSettings(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if rig.values.ListenHost != "0.0.0.0" {
+		t.Fatal(rig.values.ListenHost)
+	}
+	// Any other program on the loopback address is a conflict, also on Windows.
+	if tryListen(fmt.Sprintf("0.0.0.0:%d", rig.port)) == nil {
+		t.Fatal("the conflict was not found")
+	}
+}
+
+func TestSetupAbortWaitsForRestore(t *testing.T) {
+	w := &setupWizard{}
+	started, restored := make(chan struct{}), false
+	w.onAbort(func() { close(started); time.Sleep(100 * time.Millisecond); restored = true })
+	go w.abort()
+	<-started
+	w.abort() // the process ends after this
+	if !restored {
+		t.Fatal("did not wait")
+	}
+}
+
 func TestEncodeConfigRoundTrip(t *testing.T) {
 	values := defaultFileConfig()
 	values.Source = "https://example.com/live.m3u8?a=1&b=2"
@@ -461,15 +510,22 @@ func TestSetupChoosesServiceAccount(t *testing.T) {
 		t.Fatalf("%q %+v", w.account, accounts)
 	}
 	// Files outside the installation, such as another program's certificate,
-	// keep their owner.
+	// keep their owner, also behind a symbolic link.
 	accounts.given = nil
-	w.configPath = "/opt/tvb-transfer/config.json"
-	w.cfg = config{baseDir: "/opt/tvb-transfer", tls: tlsOptions{certFile: "/etc/ssl/a.pem", keyFile: "/opt/tvb-transfer/key.pem"}, auth: authOptions{usersFile: "/opt/tvb-transfer/.users.json"}}
+	base, other := t.TempDir(), t.TempDir()
+	if err := os.Symlink(other, filepath.Join(base, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	w.configPath = filepath.Join(base, "config.json")
+	w.cfg = config{baseDir: base, tls: tlsOptions{certFile: filepath.Join(other, "a.pem"), keyFile: filepath.Join(base, "linked", "key.pem")}, auth: authOptions{usersFile: filepath.Join(base, ".users.json")}}
 	if err := w.handOver(); err != nil {
 		t.Fatal(err)
 	}
+	if len(accounts.given) == 0 {
+		t.Fatal("nothing was handed over")
+	}
 	for _, path := range accounts.given {
-		if !strings.HasPrefix(path, "/opt/tvb-transfer/") {
+		if !strings.HasPrefix(path, base) || strings.HasSuffix(path, ".pem") {
 			t.Fatalf("gave away %s", path)
 		}
 	}
@@ -535,7 +591,7 @@ func TestServiceSetup(t *testing.T) {
 	}
 	// Change a setting of the running service.
 	time.Sleep(time.Second)
-	err = rig.execute(t, [2]string{"域名", ""}, [2]string{"只允许本机", "n"}, [2]string{"本机端口", ""}, [2]string{"公网端口", ""}, [2]string{"代理", ""}, [2]string{"画质", "1080p"},
+	err = rig.execute(t, [2]string{"域名", ""}, [2]string{"只允许本机", ""}, [2]string{"本机端口", ""}, [2]string{"公网端口", "0"}, [2]string{"代理", ""}, [2]string{"画质", "1080p"},
 		[2]string{"再添加", ""}, [2]string{"重启服务", ""}, [2]string{"测试登录", "viewer"}, [2]string{"密码", setupPassword})
 	t.Log(rig.output)
 	if err != nil {
@@ -543,5 +599,26 @@ func TestServiceSetup(t *testing.T) {
 	}
 	if !strings.Contains(rig.output.String(), "本机验证通过") {
 		t.Fatal("playback was not verified")
+	}
+	if runtime.GOOS == "windows" {
+		// The wizard limited its rule to the local network; the script named
+		// in its message must be able to open it again.
+		if !strings.Contains(rig.output.String(), "仅限局域网") {
+			t.Fatal("the firewall rule was not limited")
+		}
+		script, err := os.ReadFile("enable-public-access.ps1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(rig.dir, "enable-public-access.ps1")
+		if err := os.WriteFile(path, script, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path).CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		if note, err := rig.system.OpenFirewall(rig.exe, rig.port, false); err != nil || strings.Contains(note, "限制") {
+			t.Fatalf("%s %v", note, err)
+		}
 	}
 }

@@ -228,6 +228,9 @@ func updateUserDatabase(path string, allowCreate bool, change func(map[string]au
 	if err := temporary.Close(); err != nil {
 		return err
 	}
+	if err := keepOwner(path, temporaryPath); err != nil {
+		return err
+	}
 	if err := os.Rename(temporaryPath, path); err != nil {
 		return fmt.Errorf("replace user database: %w", err)
 	}

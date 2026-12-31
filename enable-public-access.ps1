@@ -57,6 +57,9 @@ $tvbFirewallParameters = @{
 }
 
 if (Get-NetFirewallRule -Name $tvbFirewallParameters.Name -ErrorAction SilentlyContinue) {
+    # -Name and -DisplayName together do not identify an existing rule.
+    $tvbFirewallParameters.NewDisplayName = $tvbFirewallParameters.DisplayName
+    $tvbFirewallParameters.Remove('DisplayName')
     Set-NetFirewallRule @tvbFirewallParameters
 } else {
     New-NetFirewallRule @tvbFirewallParameters | Out-Null

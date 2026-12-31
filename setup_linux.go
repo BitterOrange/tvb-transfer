@@ -140,7 +140,17 @@ func (linuxSetup) Check(ctx context.Context, account, exe, config string) (strin
 	command := exec.CommandContext(ctx, exe, "check", "-config", config)
 	command.Dir = "/"
 	if uid != 0 {
-		command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		// systemd also gives the service its supplementary groups.
+		credential := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+		if user, err := user.Lookup(account); err == nil {
+			ids, _ := user.GroupIds()
+			for _, id := range ids {
+				if number, err := strconv.ParseUint(id, 10, 32); err == nil {
+					credential.Groups = append(credential.Groups, uint32(number))
+				}
+			}
+		}
+		command.SysProcAttr = &syscall.SysProcAttr{Credential: credential}
 	}
 	output, err := command.CombinedOutput()
 	if errors.Is(err, fs.ErrPermission) {
@@ -155,7 +165,9 @@ func (linuxSetup) OpenFirewall(_ string, port int, _ bool) (string, error) {
 	if exec.Command("systemctl", "is-active", "--quiet", "firewalld").Run() == nil {
 		return fmt.Sprintf("如果其他设备连不上，请放行端口：sudo firewall-cmd --permanent --add-port=%d/tcp && sudo firewall-cmd --reload", port), nil
 	}
-	if output, err := exec.Command("ufw", "status").Output(); err == nil && strings.Contains(string(output), "Status: active") {
+	ufw := exec.Command("ufw", "status")
+	ufw.Env = append(os.Environ(), "LC_ALL=C", "LANGUAGE=C") // the output is translated
+	if output, err := ufw.Output(); err == nil && strings.Contains(string(output), "Status: active") {
 		return fmt.Sprintf("如果其他设备连不上，请放行端口：sudo ufw allow %d/tcp", port), nil
 	}
 	return "", nil

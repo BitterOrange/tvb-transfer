@@ -617,6 +617,9 @@ func writeFileAtomic(path string, body []byte) error {
 		err = temporary.Chmod(0o600)
 	}
 	if err == nil {
+		err = keepOwner(path, temporary.Name())
+	}
+	if err == nil {
 		err = temporary.Sync()
 	}
 	if err := errors.Join(err, temporary.Close()); err != nil {

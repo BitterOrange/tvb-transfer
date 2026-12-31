@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,10 @@ func powershell(script string, environment ...string) (string, error) {
 	defer cancel()
 	command := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
 		"$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; "+script)
-	command.Env = append(os.Environ(), environment...)
+	// Started from PowerShell 7, its module path would break Windows PowerShell.
+	command.Env = append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		return strings.HasPrefix(strings.ToUpper(entry), "PSMODULEPATH=")
+	}), environment...)
 	var output, message bytes.Buffer
 	command.Stdout, command.Stderr = &output, &message
 	if err := command.Run(); err != nil {
@@ -80,7 +84,8 @@ func (windowsSetup) OpenFirewall(exe string, port int, localOnly bool) (string, 
 	remote, err := powershell(`
 $rule = @{ Name = $env:TVB_RULE; Direction = 'Inbound'; Action = 'Allow'; Enabled = 'True'; Protocol = 'TCP'; LocalPort = $env:TVB_PORT; Program = $env:TVB_EXE; Profile = 'Any' }
 if (Get-NetFirewallRule -Name $env:TVB_RULE -ErrorAction SilentlyContinue) {
-  if ($env:TVB_SCOPE -ne 'Any') { $rule.RemoteAddress = $env:TVB_SCOPE }
+  $current = (Get-NetFirewallRule -Name $env:TVB_RULE | Get-NetFirewallAddressFilter).RemoteAddress -join ','
+  if ($env:TVB_SCOPE -ne 'Any' -and $current -eq 'Any') { $rule.RemoteAddress = $env:TVB_SCOPE }
   Set-NetFirewallRule @rule -NewDisplayName "TVB transfer TCP $env:TVB_PORT"
 } else {
   New-NetFirewallRule @rule -DisplayName "TVB transfer TCP $env:TVB_PORT" -RemoteAddress $env:TVB_SCOPE | Out-Null
@@ -93,8 +98,11 @@ if (Get-NetFirewallRule -Name $env:TVB_RULE -ErrorAction SilentlyContinue) {
 	switch {
 	case remote == "Any":
 		return fmt.Sprintf("Windows 防火墙已放行 TCP %d。", port), nil
-	case localOnly:
+	case localOnly && remote == scope:
 		return fmt.Sprintf("Windows 防火墙已放行 TCP %d，仅限局域网。", port), nil
+	}
+	if localOnly {
+		return fmt.Sprintf("Windows 防火墙已放行 TCP %d，并保留了原有的来源限制（%s）。", port, remote), nil
 	}
 	return fmt.Sprintf("Windows 防火墙已放行 TCP %d，并保留了原有的来源限制（%s）。\n要允许外网访问，请运行 .\\enable-public-access.ps1。", port, remote), nil
 }

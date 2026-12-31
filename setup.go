@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,10 @@ import (
 
 	"golang.org/x/term"
 )
+
+// windowsRecoveryActionsDelay is longer than the first restart delay of the
+// Windows service.
+const windowsRecoveryActionsDelay = 7 * time.Second
 
 // setupSystem is what the wizard needs from the operating system beyond the
 // service manager.
@@ -127,10 +132,11 @@ func runSetupCLI(args []string, out io.Writer) error {
 	// service cannot read.
 	state, _ := term.GetState(terminal)
 	interrupted := make(chan os.Signal, 1)
-	watch := func() { signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM) }
+	watch := func() { signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP) }
 	watch()
 	go func() {
 		<-interrupted
+		signal.Ignore(syscall.SIGPIPE) // the terminal may be gone
 		if state != nil {
 			_ = term.Restore(terminal, state)
 		}
@@ -151,6 +157,21 @@ func runSetupCLI(args []string, out io.Writer) error {
 func tryListen(address string) error {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
+		return err
+	}
+	if err := listener.Close(); err != nil {
+		return err
+	}
+	// Windows lets a wildcard address share the port with a program on the
+	// loopback address, such as an old relay behind Caddy.
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); host != "" && (ip == nil || !ip.IsUnspecified()) {
+		return nil
+	}
+	if listener, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", port)); err != nil {
 		return err
 	}
 	return listener.Close()
@@ -207,15 +228,16 @@ func (w *setupWizard) keepChanges() {
 	w.undo = nil
 }
 
-// abort restores what a running service needs, newest change first.
+// abort restores what a running service needs, newest change first. After
+// Ctrl+C it can be called twice at once; the second caller must wait, because
+// it ends the process.
 func (w *setupWizard) abort() {
 	w.mu.Lock()
-	undo := w.undo
-	w.undo = nil
-	w.mu.Unlock()
-	for i := len(undo) - 1; i >= 0; i-- {
-		undo[i]()
+	defer w.mu.Unlock()
+	for i := len(w.undo) - 1; i >= 0; i-- {
+		w.undo[i]()
 	}
+	w.undo = nil
 	_ = w.handOver()
 }
 
@@ -314,9 +336,9 @@ func (w *setupWizard) chooseAccount(directory string) error {
 	if err != nil {
 		return err
 	}
-	suggestion := owner
-	if owner == "root" {
-		suggestion = "tvb"
+	suggestion := "tvb"
+	if underAny(directory, "/home") && owner != "root" {
+		suggestion = owner // other accounts cannot enter a home directory
 	}
 	name := ""
 	for name == "" {
@@ -362,8 +384,18 @@ func (w *setupWizard) handOver() error {
 		return nil
 	}
 	base := w.cfg.baseDir
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return err
+	}
+	// Files elsewhere, also behind a symbolic link, may belong to another
+	// program. Replacing them keeps their owner.
 	inside := func(path string) bool {
-		relative, err := filepath.Rel(base, path)
+		parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return false
+		}
+		relative, err := filepath.Rel(realBase, filepath.Join(parent, filepath.Base(path)))
 		return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 	}
 	var paths []string
@@ -436,7 +468,7 @@ func (w *setupWizard) askSettings(context.Context) error {
 			continue
 		}
 		v.ListenPort, port = number, number
-		if w.service != nil && w.service.running && v.ListenHost == w.saved.ListenHost && number == w.saved.ListenPort {
+		if w.service != nil && w.service.running && number == w.saved.ListenPort {
 			break // held by our own service
 		}
 		err = w.listen(net.JoinHostPort(strings.Trim(v.ListenHost, "[]"), answer))
@@ -647,6 +679,9 @@ func (w *setupWizard) setUpCertificate(ctx context.Context) error {
 		if askErr != nil {
 			return askErr
 		}
+		if strings.EqualFold(again, "q") && w.service != nil {
+			return errors.New("没有有效证书，不能继续。常见原因见 CERTIFICATES.md。服务仍使用原来的设置；这次填写的设置没有保存，重新运行 setup 时需要再填一次")
+		}
 		if strings.EqualFold(again, "q") {
 			return errors.New("没有有效证书，不能继续。常见原因见 CERTIFICATES.md；处理后重新运行 setup，已填的设置会保留")
 		}
@@ -681,25 +716,32 @@ func (w *setupWizard) setUpAccount(context.Context) error {
 			w.say("用户名只能用英文字母、数字和 . _ -，最多 64 个字符。")
 			continue
 		}
-		action := "add"
-		if _, exists := users[name]; exists {
-			change, err := w.confirm("这个账号已存在，修改它的密码吗？", false)
+		actions := []string{"add"}
+		if user, exists := users[name]; exists {
+			question := "这个账号已存在，修改它的密码吗？"
+			actions = []string{"passwd"}
+			if user.Disabled {
+				question = "这个账号已存在但被停用，设置新密码并启用它吗？"
+				actions = append(actions, "enable")
+			}
+			change, err := w.confirm(question, false)
 			if err != nil {
 				return err
 			}
 			if !change {
 				continue
 			}
-			action = "passwd"
 		}
 		password, err := w.askNewPassword()
 		if err != nil {
 			return err
 		}
-		err = runUserCommandWithReader([]string{action, name}, w.cfg.auth.usersFile, io.Discard,
-			func(string) ([]byte, error) { return bytes.Clone(password), nil })
-		if err != nil {
-			return err
+		for _, action := range actions {
+			err := runUserCommandWithReader([]string{action, name}, w.cfg.auth.usersFile, io.Discard,
+				func(string) ([]byte, error) { return bytes.Clone(password), nil })
+			if err != nil {
+				return err
+			}
 		}
 		w.username, w.password = name, password
 		w.say("账号 %s 已保存。", name)
@@ -734,6 +776,9 @@ func (w *setupWizard) askNewPassword() ([]byte, error) {
 func (w *setupWizard) setUpService(ctx context.Context) error {
 	running := w.service != nil && w.service.running
 	if running && !w.configChanged() && w.healthy(ctx, w.cfg) == nil {
+		if output, err := w.system.Check(ctx, w.account, w.exe, w.configPath); err != nil {
+			return fmt.Errorf("服务正在运行，但下次启动会失败：%w\n%s", err, strings.TrimSpace(output))
+		}
 		w.say("服务已在运行，设置没有变化，不需要重启。")
 		w.keepChanges()
 	} else {
@@ -813,6 +858,11 @@ func (w *setupWizard) changeService(ctx context.Context) error {
 		return fmt.Errorf("服务没有正常启动，已删除：%w\n日志：%s", err, hint)
 	case !w.service.running:
 		_ = control.Stop(options)
+		if runtime.GOOS == "windows" {
+			// The recovery policy may already have scheduled a restart.
+			time.Sleep(windowsRecoveryActionsDelay)
+			_ = control.Stop(options)
+		}
 		return fmt.Errorf("服务没有正常启动，已恢复原设置：%w\n日志：%s", err, hint)
 	}
 	restoreErr := control.Restart(options)
