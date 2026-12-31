@@ -1,6 +1,6 @@
 """Drives the app on a Google TV emulator against the real relay.
 
-Usage: run.py <work directory> <home|recovery|quality|soak> [soak minutes]
+Usage: run.py <work directory> <home|recovery|quality|wireless|soak> [soak minutes]
 """
 import base64
 import json
@@ -15,6 +15,7 @@ import threading
 import time
 import traceback
 import zlib
+from xml.etree import ElementTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SDK = os.environ["ANDROID_HOME"]
@@ -297,7 +298,14 @@ def system_settings():
     return f"playing {wait_playing(30)} s after HOME"
 
 
-def maintenance_page():
+def maintenance_visible():
+    # Reading the screen with uiautomator adds an "aid=..." behind the name.
+    lines = re.findall(r".*app:id/maintenance[ }].*", sh(f"dumpsys activity {APP}/.MainActivity"))
+    return any(re.search(r"\{\S+ V", line) for line in lines)
+
+
+def open_maintenance():
+    """Enters the hidden sequence, which needs a key held down for seconds."""
     device = {"id": 1, "command": "register", "name": "E2E Remote", "vid": 0x18D1, "pid": 0x2C42, "bus": "bluetooth",
               "configuration": [{"type": 100, "data": [1]}, {"type": 101, "data": [103, 108, 105, 106, 28, 353, 158]}]}
     steps = [device, {"id": 1, "command": "delay", "duration": 4000}]
@@ -306,15 +314,18 @@ def maintenance_page():
             steps.append({"id": 1, "command": "inject", "events": [1, key, value, 0, 0, 0]})
             steps.append({"id": 1, "command": "delay", "duration": delay})
     steps.append({"id": 1, "command": "delay", "duration": 3000})
-    visible = lambda: bool(re.search(r"\{\S+ V\S* \S+ \S+ #\S+ app:id/maintenance\}", sh(f"dumpsys activity {APP}/.MainActivity")))
-    assert not visible(), "the page was open before"
+    assert not maintenance_visible(), "the page was open before"
     sh("uinput -", data="\n".join(map(json.dumps, steps)).encode())
     time.sleep(2)
+    assert maintenance_visible(), "the page did not open"
+
+
+def maintenance_page():
+    open_maintenance()
     shot("home-maintenance")
-    assert visible(), "the page did not open"
     sh("input keyevent 3")
     time.sleep(2)
-    assert not visible(), "HOME did not close the page"
+    assert not maintenance_visible(), "HOME did not close the page"
     wait_playing(20)
     return "opened by the hidden sequence, closed by HOME"
 
@@ -399,6 +410,208 @@ def update():
     return f"playing {wait_playing(60)} s after installing over the running app"
 
 
+# Wireless debugging
+
+
+def texts():
+    """The texts on the screen, each with the middle of its place."""
+    found = {}
+    sh("uiautomator dump /data/local/tmp/ui.xml", check=False)
+    source = sh("cat /data/local/tmp/ui.xml; rm -f /data/local/tmp/ui.xml", check=False)
+    try:
+        nodes = ElementTree.fromstring(source.encode()).iter("node")
+    except ElementTree.ParseError as error:
+        log(f"the screen could not be read ({error}): {source[:200]!r}")
+        return found
+    for node in nodes:
+        text = node.get("text")
+        left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+        if text and bottom > top:
+            found.setdefault(text, ((left + right) // 2, (top + bottom) // 2))
+    return found
+
+
+def choose(pattern, scrolls=0, limit=40):
+    """Taps the entry with this text, after moving down the list if necessary."""
+    start = time.time()
+    while time.time() - start < limit:
+        shown = texts()
+        for text, (x, y) in shown.items():
+            if re.fullmatch(pattern, text):
+                sh(f"input tap {x} {y}")
+                time.sleep(3)
+                return text
+        if scrolls:
+            sh("input keyevent 20 20 20 20")
+            scrolls -= 1
+        time.sleep(1)
+    raise AssertionError(f"no {pattern!r} on the screen: {list(shown)}")
+
+
+class Phone:
+    """Uses the page as the phone does, but from a shell on the device."""
+
+    def __init__(self, url):
+        self.host, self.port, self.path = re.fullmatch(r"http://([\d.]+):(\d+)(/\w+/)", url).groups()
+
+    def ask(self, name="status", body=None):
+        head = f"GET {self.path}{name} HTTP/1.1\r\n\r\n"
+        if body is not None:
+            head = f"POST {self.path}{name} HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n{body}"
+        # Through standard input, so that no code gets into a process list.
+        answer = sh(f"nc -w 5 {self.host} {self.port}", data=head.encode(), check=False)
+        return answer.partition("\r\n\r\n")[2] or answer.partition("\n\n")[2]
+
+    def act(self, name, body="", limit=60):
+        """Starts an action and waits for its end."""
+        state = json.loads(self.ask(name, body))
+        start = time.time()
+        while state["busy"]:
+            assert time.time() - start < limit, f"{name} did not end: {state}"
+            time.sleep(1)
+            state = json.loads(self.ask())
+        log(f"{name}: {state['step']} {state['text']!r}")
+        return state
+
+
+def to_front():
+    """Also closes the page. The HOME key leads elsewhere while the stock launcher is enabled."""
+    sh(f"am start -W -n {APP}/.MainActivity")
+
+
+def connect_wifi():
+    # Without a way out the system leaves a Wi-Fi, unless it does not look.
+    sh("settings put global captive_portal_mode 0")
+    sh("settings put global development_settings_enabled 1")
+    sh("svc wifi disable")
+    time.sleep(3)
+    sh("svc wifi enable")
+    connected = lambda: "inet " in sh("ip -4 addr show wlan0", check=False)
+    start = time.time()
+    while not connected() and time.time() - start < 60:
+        time.sleep(2)
+    if not connected():
+        sh("am start -W -a android.settings.WIFI_SETTINGS")
+        choose("AndroidWifi", scrolls=2)
+        time.sleep(5)
+        if "Connect" in texts():
+            choose("Connect")
+        start = time.time()
+        while not connected():
+            assert time.time() - start < 60, "no Wi-Fi"
+            time.sleep(2)
+    to_front()
+    return f"connected, playing {wait_playing(60)} s later"
+
+
+def open_home_setup():
+    open_maintenance()
+    choose("设为默认桌面")
+    url = next(text for text in texts() if text.startswith("http://"))
+    return Phone(url)
+
+
+def open_pairing():
+    """From the button of the app to the pairing code of the system."""
+    choose("打开开发者选项")
+    time.sleep(3)
+    choose("Wireless debugging", scrolls=8, limit=90)
+    if "Pair device with pairing code" not in texts():
+        choose("Enabled")
+        if "Allow" in texts():
+            choose("Always allow on this network")
+            choose("Allow")
+    choose("Pair device with pairing code")
+    time.sleep(4)
+    return next(text for text in texts() if re.fullmatch(r"\d{6}", text))
+
+
+def wait_for_window(phone):
+    start = time.time()
+    while "正在显示配对码" not in json.loads(phone.ask())["text"]:
+        assert time.time() - start < 40, "the app did not find the pairing window"
+        time.sleep(1)
+
+
+def quick_visits():
+    """Leaves at once, while the service of the page is still starting."""
+    before = pid()
+    for _ in range(3):
+        open_maintenance()
+        x, y = texts()["设为默认桌面"]
+        sh(f"input tap {x} {y}; am start -n {APP}/.MainActivity")
+        time.sleep(12)
+    assert pid() == before, "the app was restarted"
+    assert not maintenance_visible(), "still open"
+    wait_playing(20)
+    return "3x"
+
+
+def disable_by_phone():
+    before = pid()
+    phone = open_home_setup()
+    shot("wireless-page", step=2)
+    page = phone.ask("")
+    assert "pm disable-user --user 0 " + STOCK in page and "{{" not in page, "no commands on the page"
+    assert STOCK not in sh("pm list packages -d")
+    code = open_pairing()
+    shot("wireless-code")
+    wait_for_window(phone)
+    wrong = f"{(int(code) + 1) % 1_000_000:06d}"
+    assert phone.act("pair", f"code={wrong}")["step"] == "pair", "a wrong code was accepted"
+    # Nothing works before the pairing.
+    phone.act("disable")
+    assert STOCK not in sh("pm list packages -d"), "disabled without a pairing"
+    state = phone.act("pair", f"code={code}")
+    assert state["step"] == "choose", state
+    assert STOCK not in sh("pm list packages -d"), "disabled without a confirmation"
+    state = phone.act("disable")
+    if state["risk"]:
+        state = phone.act("disable", "risk=1")
+    assert state["step"] == "done", state
+    assert STOCK in sh("pm list packages -d"), "the stock launcher is still enabled"
+    sh("input keyevent 3")
+    wait_playing(30)
+    assert pid() == before, "the app was restarted"
+    # A finished visit offers nothing more, so opening the page again starts a new one.
+    again = open_home_setup()
+    assert json.loads(again.ask())["step"] == "pair", again.ask()
+    sh("input keyevent 3")
+    wait_playing(30)
+    # The first page is gone at once, the second when the menu was closed.
+    time.sleep(75)
+    assert not phone.ask() and not again.ask(), "a page still answers"
+    assert "HomeSetupService" not in sh(f"dumpsys activity services {APP}"), "the service is still running"
+    return "wrong code refused, stock launcher disabled, HOME plays"
+
+
+def restore_by_phone():
+    phone = open_home_setup()
+    code = open_pairing()
+    wait_for_window(phone)
+    # Does the code stay valid while another screen is in front?
+    sh("am start -W -a android.settings.SETTINGS")
+    time.sleep(5)
+    state = phone.act("pair", f"code={code}")
+    kept = state["step"] == "choose"
+    if not kept:
+        sh("input keyevent 4")
+        time.sleep(3)
+        if "Pair device with pairing code" in texts():
+            choose("Pair device with pairing code")
+            time.sleep(4)
+        code = next(text for text in texts() if re.fullmatch(r"\d{6}", text))
+        wait_for_window(phone)
+        state = phone.act("pair", f"code={code}")
+    assert state["step"] == "choose", state
+    state = phone.act("restore")
+    assert state["step"] == "done", state
+    assert STOCK not in sh("pm list packages -d"), "the stock launcher is still disabled"
+    sh(f"am start -W -n {APP}/.MainActivity")
+    wait_playing(30)
+    return f"restored; the code {'stayed valid' if kept else 'became invalid'} behind another screen"
+
+
 def corners():
     """The colours of two opposite corners, which name the resolution."""
     width, height, pixels = screen()
@@ -472,6 +685,7 @@ SUITES = {
     "recovery": [lambda: f"playing after {disable_stock(cold=False)} s", power_cuts, crash, crash_loop,
                  server_restart, network_outage, update],
     "quality": [quality_changes],
+    "wireless": [connect_wifi, quick_visits, disable_by_phone, restore_by_phone],
     "soak": [lambda: f"playing after {disable_stock(cold=False)} s", soak],
 }
 

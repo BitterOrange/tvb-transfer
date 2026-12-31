@@ -39,6 +39,7 @@ jobs:
           - { title: Home, suite: home }
           - { title: Recovery, suite: recovery }
           - { title: Quality, suite: quality }
+          - { title: Wireless Debugging, suite: wireless }
           - { title: Soak, suite: soak }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

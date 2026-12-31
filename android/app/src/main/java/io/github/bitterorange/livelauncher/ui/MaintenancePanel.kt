@@ -2,6 +2,8 @@ package io.github.bitterorange.livelauncher.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -11,12 +13,16 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.core.widget.doAfterTextChanged
 import androidx.media3.common.util.UnstableApi
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import io.github.bitterorange.livelauncher.App
 import io.github.bitterorange.livelauncher.BuildConfig
 import io.github.bitterorange.livelauncher.MainActivity
@@ -27,6 +33,7 @@ import io.github.bitterorange.livelauncher.config.ConfigProblem
 import io.github.bitterorange.livelauncher.config.StoredConfig
 import io.github.bitterorange.livelauncher.config.sameOriginAs
 import io.github.bitterorange.livelauncher.player.AudioPreference
+import io.github.bitterorange.livelauncher.home.HomeSetup
 import io.github.bitterorange.livelauncher.player.AudioTrack
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -36,7 +43,7 @@ import java.time.format.DateTimeFormatter
  * or player, because this is also the way back into the system settings.
  */
 class MaintenancePanel(private val activity: MainActivity, private val panel: View, private val content: LinearLayout) {
-    private enum class Page { MENU, SERVER, AUDIO, DIAGNOSTICS }
+    private enum class Page { MENU, SERVER, HOME, AUDIO, DIAGNOSTICS }
 
     private val app get() = activity.application as App
     private var page = Page.MENU
@@ -46,8 +53,13 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
 
     val isOpen: Boolean get() = panel.visibility == View.VISIBLE
 
-    /** Typing a password on a remote takes long; other pages close sooner. */
-    val idleLimitMs: Long get() = if (page == Page.SERVER) 10 * 60_000L else 60_000L
+    /** Typing a password on a remote and pairing take long; other pages close sooner. */
+    val idleLimitMs: Long
+        get() = when (page) {
+            Page.SERVER -> 10 * 60_000L
+            Page.HOME -> 15 * 60_000L
+            else -> 60_000L
+        }
 
     fun open() {
         panel.visibility = View.VISIBLE
@@ -57,6 +69,7 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
     fun close() {
         if (!isOpen) return
         hideKeyboard()
+        app.homeSetup?.finishSoon()
         visit++
         content.removeAllViews()
         panel.visibility = View.GONE
@@ -80,13 +93,62 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
         button(R.string.maintenance_resume) { activity.closeMaintenance() }.requestFocus()
         button(R.string.maintenance_settings) { openSystemSettings() }
         button(R.string.maintenance_server) { showServer() }
+        button(R.string.maintenance_home) { showHome() }
         button(R.string.maintenance_audio) { showAudio() }
         button(R.string.maintenance_diagnostics) { showDiagnostics() }
     }
 
-    private fun openSystemSettings() {
+    /** [notice] is the result of a session that ended because the network changed. */
+    private fun showHome(notice: String? = null) {
+        begin(Page.HOME, R.string.maintenance_home)
+        notice?.let(::label)
+        val setup = app.openHomeSetup()
+        if (setup == null) {
+            label(activity.getString(R.string.home_no_network))
+            button(R.string.maintenance_settings) { openSystemSettings() }.requestFocus()
+        } else {
+            val code = ImageView(activity)
+            code.setImageBitmap(qrCode(setup.url))
+            code.contentDescription = setup.url
+            val steps = label(activity.getString(R.string.home_scan))
+            content.removeView(steps)
+            steps.setPadding(dp(24), 0, 0, 0)
+            val row = LinearLayout(activity)
+            row.addView(code, LinearLayout.LayoutParams(dp(200), dp(200)))
+            row.addView(steps, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            content.addView(row)
+            label(setup.url)
+            val message = label(setup.message)
+            follow(setup, message, notice)
+            button(R.string.home_developer) { openSystemSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }.requestFocus()
+            button(R.string.home_about) { openSystemSettings(Settings.ACTION_DEVICE_INFO_SETTINGS) }
+        }
+        button(R.string.back) { showMenu() }
+    }
+
+    /** Keeps the page in step with its session, whose result matters even if the phone is offline. */
+    private fun follow(setup: HomeSetup, message: TextView, notice: String?) {
+        val current = visit
+        message.postDelayed({
+            if (visit != current) return@postDelayed
+            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                if (app.homeSetup !== setup) return@postDelayed showMenu()
+                if (!setup.isReachable) return@postDelayed showHome(setup.result ?: notice)
+                if (message.text != setup.message) message.text = setup.message
+            }
+            follow(setup, message, notice)
+        }, 1_000)
+    }
+
+    private fun qrCode(text: String): Bitmap {
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, QR_SIZE, QR_SIZE)
+        val pixels = IntArray(QR_SIZE * QR_SIZE) { if (matrix[it % QR_SIZE, it / QR_SIZE]) Color.BLACK else Color.WHITE }
+        return Bitmap.createBitmap(pixels, QR_SIZE, QR_SIZE, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun openSystemSettings(action: String = Settings.ACTION_SETTINGS) {
         try {
-            activity.startActivity(Intent(Settings.ACTION_SETTINGS))
+            activity.startActivity(Intent(action))
         } catch (_: ActivityNotFoundException) {
             toast(activity.getString(R.string.settings_unavailable))
         } catch (_: SecurityException) {
@@ -278,4 +340,8 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
     private fun toast(text: String) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
 
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val QR_SIZE = 400
+    }
 }

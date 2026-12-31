@@ -17,7 +17,11 @@ import io.github.bitterorange.livelauncher.player.PlaybackController
 import io.github.bitterorange.livelauncher.recovery.AppState
 import io.github.bitterorange.livelauncher.recovery.CrashGuard
 import io.github.bitterorange.livelauncher.recovery.CrashHandler
+import io.github.bitterorange.livelauncher.config.StoredConfig
+import io.github.bitterorange.livelauncher.home.HomeSetup
+import io.github.bitterorange.livelauncher.home.HomeSetupService
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
@@ -35,6 +39,27 @@ open class App : Application() {
     private val gateDelegate = lazy { AuthGate(state.gate, SystemClock::elapsedRealtime) }
     private val controllerDelegate = lazy { createController(gateDelegate.value) }
     val controller: PlaybackController by controllerDelegate
+
+    /** The running "set as default home screen", if any. Main thread only. */
+    internal var homeSetup: HomeSetup? = null
+        private set
+
+    /** Null without a home network. Call only while the activity is in front. */
+    internal fun openHomeSetup(): HomeSetup? {
+        homeSetup?.let { if (it.reuse()) return it }
+        val address = HomeSetup.homeAddress(this) ?: return null
+        val setup = try {
+            HomeSetup(this, address, { configStore.load() is StoredConfig.Ready }) {
+                homeSetup = null
+                HomeSetupService.stop()
+            }
+        } catch (_: IOException) {
+            return null // The network went away at this moment.
+        }
+        homeSetup = setup
+        HomeSetupService.start(this)
+        return setup
+    }
 
     override fun onCreate() {
         super.onCreate()

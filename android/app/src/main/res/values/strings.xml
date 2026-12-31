@@ -6,7 +6,7 @@
     <string name="status_connecting">正在连接…</string>
     <string name="status_buffering">画面稍等一下…</string>
     <string name="status_starting">正在启动，请稍等…</string>
-    <string name="status_needs_setup">还没有设置好\n请联系家人</string>
+    <string name="status_needs_setup">还没有设置好\n请联系家人\n（设置的人：按确认键打开菜单）</string>
     <string name="status_safe_mode">正在恢复，请稍等…</string>
     <string name="status_no_action">不用操作，会自动恢复</string>
     <string name="status_retry_in">%1$d 秒后自动重试</string>
@@ -24,6 +24,7 @@
     <string name="maintenance_resume">继续播放</string>
     <string name="maintenance_settings">系统设置</string>
     <string name="maintenance_server">服务器与账号</string>
+    <string name="maintenance_home">设为默认桌面</string>
     <string name="maintenance_audio">音轨</string>
     <string name="maintenance_diagnostics">诊断信息</string>
     <string name="back">返回</string>
@@ -44,6 +45,31 @@
     <string name="problem_url_query">播放地址里不能包含 ? 或 #</string>
     <string name="problem_username">用户名不正确</string>
     <string name="problem_password">请输入密码</string>
+
+    <string name="home_scan">1. 手机连接同一个 Wi-Fi，扫描二维码。\n2. 在下面打开开发者选项，进入“无线调试”并打开，再选“使用配对码配对设备”。\n3. 把电视上的配对码填到手机页面，按手机上的提示操作。\n\n没有“开发者选项”时，先打开“关于”，在“Android TV 操作系统版本号”上连按 7 次确认键。\n“无线调试”打开后又自动关闭时，请让电视连接 Wi-Fi，只接网线不行。</string>
+    <string name="home_no_network">没有可用的家庭网络。请先连接 Wi-Fi。</string>
+    <string name="home_developer">打开开发者选项</string>
+    <string name="home_about">打开“关于”</string>
+    <string name="home_notification">正在设置默认桌面</string>
+    <string name="home_waiting">还没有找到配对窗口。请在电视上打开“使用配对码配对设备”。</string>
+    <string name="home_code">电视正在显示配对码，请填在下面。</string>
+    <string name="home_pairing">正在配对…</string>
+    <string name="home_wrong_code">配对码不对。请核对电视上的配对码再填一次；窗口已经关闭的话，请重新打开。</string>
+    <string name="home_pair_failed">没有配对成功（%1$s）。请重新打开电视上的配对窗口再试。</string>
+    <string name="home_connect_failed">已经配对，但连不上无线调试。请在电视上关闭再打开“无线调试”，然后重新配对。</string>
+    <string name="home_stock_enabled">已连接。现在使用的是原来的桌面。</string>
+    <string name="home_stock_disabled">已连接。原来的桌面已经停用。</string>
+    <string name="home_working">正在处理，请不要关闭电视…</string>
+    <string name="home_disabled">完成。按遥控器的 Home 键会进入直播桌面。\n请保持“USB 调试”和“无线调试”开启，以后需要恢复时会用到。</string>
+    <string name="home_restored">完成。原来的桌面已经恢复。</string>
+    <string name="home_not_configured">还没有设置播放地址和账号。请先设置好并确认能播放，再停用原来的桌面。</string>
+    <string name="home_not_launcher">这个版本的直播桌面不能作为默认桌面，请安装正式版。没有做任何改动。</string>
+    <string name="home_unknown_device">这台设备上没有找到 Google TV 的桌面。没有做任何改动。</string>
+    <string name="home_wifi">这台电视的 Wi-Fi 是开机向导保存的，停用后可能会断网。没有做任何改动。\n建议先在电视上“忘记”这个 Wi-Fi，再从“设置 → 网络”重新连接，然后重试。\n如果选择继续后网络断开：先不要重启电视，重新连接 Wi-Fi、打开“无线调试”，再重新打开“设为默认桌面”扫码，重做一次。</string>
+    <string name="home_failed">没有成功，已经恢复原状。如果电视上还装有其他桌面 app，请先卸载它，再重试。</string>
+    <string name="home_stuck">没有成功，也没能完全恢复。先不要重启电视。请确认电视已连接 Wi-Fi、“无线调试”已打开，再点“恢复原来的桌面”。</string>
+    <string name="home_lost">与无线调试的连接断开了（%1$s），改动可能只完成了一半。先不要重启电视。请连接 Wi-Fi、打开“无线调试”，重新配对后再停用或恢复一次。</string>
+    <string name="home_half_done">已连接。上次的改动只完成了一半。请再停用一次，或恢复原来的桌面。</string>
 
     <string name="audio_default">跟随节目默认</string>
     <string name="audio_track">音轨 %1$d</string>

@@ -207,6 +207,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 实现中已经确定、修改时应保持的决定：
 
 - **停用一个包不够**：据社区记录，在 Google TV Streamer 上只停用 `launcherx` 时 Home 会被 `setupwraith` 抢走，因此 README 要求依次停用 `audioproxy`、`setupwraith`、`launcherx`，恢复顺序相反。下方任务说明原文中的单条命令已被 README 的步骤取代。
+- **停用原生桌面**：由人在菜单里确认后，app 才能停用原生桌面，绝不自动执行（用户已同意放宽下方原文的限制）。流程是"设为默认桌面"→ 手机扫码 → 填无线调试的配对码 → 在手机上确认。只连接本机 adbd；命令固定在 `HomeSwitch.kt`，失败时恢复本次的改动；配对密钥只在内存中，用完即丢；手机页面只监听家庭网络地址，路径随机，不经手任何密码。
 - **凭据**：`EncryptedSharedPreferences` 已废弃，改用 Android Keystore AES-GCM；通过受 `DUMP` 权限保护的 ContentProvider 从标准输入写入，不接受 Intent extras，不能读回。
 - **认证头**只发给配置的 scheme/host/port，禁止重定向；其他来源在连接前拒绝。
 - **每种分辨率使用新的解码器**：有的解码器（已见于模拟器）声称能中途换尺寸，实际把小画面画在旧画面的左上角。`VideoRenderers` 因此禁止跨分辨率复用解码器，`QualityFade` 用最后一帧盖住切换过程并淡出。模拟器测试的 `quality` 套件检查这一点。
@@ -308,4 +309,4 @@ adb shell pm enable com.google.android.apps.tv.launcherx
 #### 注意
 
 - 保持设备的 ADB 调试开启，这是 app 出问题时唯一的退路。
-- 不要在代码里尝试自动停用原生桌面，普通 app 没有这个权限，由人通过 ADB 执行。
+- 不要在代码里尝试自动停用原生桌面，普通 app 没有这个权限，由人通过 ADB 执行。（已放宽：由人在菜单里确认后可以执行，见上文"停用原生桌面"。）

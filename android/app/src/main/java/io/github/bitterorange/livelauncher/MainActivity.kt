@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         // A recreated activity shares its task with this one, which it must not finish.
         if (newest?.get() === this) newest = null
+        maintenance.close()
         super.onDestroy()
     }
 
@@ -182,7 +183,11 @@ class MainActivity : ComponentActivity() {
             cancelHold()
         } else if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             cancelHold()
-            if (sequence.onKeyDown(event.keyCode)) {
+            if (controller?.status == PlaybackStatus.NeedsSetup && event.keyCode in CONFIRM_KEYS) {
+                // Nothing to watch yet, so nobody can open it by mistake.
+                ignoredDownTime = event.downTime
+                openMaintenance.run()
+            } else if (sequence.onKeyDown(event.keyCode)) {
                 holdPending = true
                 ignoredDownTime = event.downTime
                 handler.postDelayed(openMaintenance, HiddenSequence.HOLD_MS)
@@ -284,6 +289,8 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val CLOCK_PATIENCE_MS = 10 * 60_000L
         var newest: WeakReference<MainActivity>? = null
+
+        val CONFIRM_KEYS = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)
 
         /** Left to the system; BACK arrives through the back dispatcher. */
         val SYSTEM_KEYS = setOf(
