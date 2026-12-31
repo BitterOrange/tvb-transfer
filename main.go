@@ -99,6 +99,8 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 		TLSHandshakeTimeout:   8 * time.Second,
 		ResponseHeaderTimeout: 10 * time.Second,
 		ExpectContinueTimeout: time.Second,
+		// Notice a dead proxy connection; otherwise retries would reuse it.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 5 * time.Second, PingTimeout: 5 * time.Second},
 	}
 	upstreamTransport := newTVBTransport(transport)
 	defer upstreamTransport.CloseIdleConnections()
@@ -106,6 +108,7 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	resolver := NewSourceResolver(client, cfg.page, cfg.source)
+	resolver.ctx = ctx
 	handler := newRelay(ctx, client, resolver, cfg)
 	if probe {
 		return handler.probe(ctx, probeSegments, os.Stdout)
@@ -118,7 +121,10 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 	if err != nil {
 		return err
 	}
+	handler.guard = authenticator.guard
+	go handler.guard.reportLoop(ctx, guardReportInterval)
 	server := &http.Server{
+		ErrorLog:          handler.guard.errorLog(),
 		Addr:              cfg.listen,
 		Handler:           hlsEntryRedirect(authenticator.Wrap(handler)),
 		TLSConfig:         serverTLS,
@@ -132,6 +138,7 @@ func runWithContext(parent context.Context, args []string, ready func()) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w (check listen_host and whether the port is already in use)", cfg.listen, err)
 	}
+	listener = &guardListener{Listener: listener, guard: handler.guard}
 	defer listener.Close()
 	if ready != nil {
 		ready()

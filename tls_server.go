@@ -81,7 +81,10 @@ func newServerTLS(options tlsOptions) (*tls.Config, error) {
 // valid pair until a complete matching replacement is available, and never
 // continue serving an expired certificate.
 func (loader *certificateLoader) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-	if hello != nil && hello.ServerName != "" && !strings.EqualFold(strings.TrimSuffix(hello.ServerName, "."), loader.options.serverName) {
+	// Scanners connect to bare addresses. Refusing them hides the certificate
+	// and thereby the host name. Clients never send an IP address as SNI.
+	missing := hello != nil && hello.ServerName == "" && net.ParseIP(loader.options.serverName) == nil
+	if missing || hello != nil && hello.ServerName != "" && !strings.EqualFold(strings.TrimSuffix(hello.ServerName, "."), loader.options.serverName) {
 		return nil, fmt.Errorf("unrecognized TLS server name")
 	}
 	loader.mu.Lock()

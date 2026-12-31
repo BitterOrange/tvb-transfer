@@ -170,7 +170,7 @@ func TestAuthenticationCachesSuccessAndExpiresWithoutCachingWrongPassword(t *tes
 	if response := authTestRequest(handler, "alice", "another-password", "192.0.2.1:2000"); response.Code != http.StatusUnauthorized {
 		t.Fatal("cached success authorized another password")
 	}
-	instant.Add(int64(61 * time.Second))
+	instant.Add(int64(authCacheTTL + time.Second))
 	if response := authTestRequest(handler, "alice", authTestPassword, "192.0.2.1:2000"); response.Code != http.StatusNoContent {
 		t.Fatal("expired success did not reauthenticate")
 	}
@@ -315,7 +315,7 @@ func TestAuthenticationBoundsParallelPasswordChecks(t *testing.T) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.pending != 0 || a.clients["192.0.2.1"].pending != 0 || a.clients["192.0.2.1"].failures != 2 {
+	if a.strangers.pending != 0 || a.clients["192.0.2.1"].pending != 0 || a.clients["192.0.2.1"].failures != 2 {
 		t.Fatal("verification reservations were not released")
 	}
 }
@@ -382,7 +382,8 @@ func TestAuthenticationSharesConcurrentHLSChecksAndRefreshesIdleExpiry(t *testin
 	for i := 0; i < 8; i++ {
 		instant.Add(int64(30 * time.Second))
 		a.mu.Lock()
-		a.checksStarted, a.checks = a.now(), authMaxChecksPerMinute
+		a.strangers = authPool{started: a.now(), checks: authMaxChecksPerMinute}
+		a.known = a.strangers
 		a.mu.Unlock()
 		if response := authTestRequest(handler, "alice", authTestPassword, "192.0.2.1:"+strconv.Itoa(3000+i)); response.Code != http.StatusNoContent {
 			t.Fatalf("active HLS stream was interrupted at %ds: %d", (i+1)*30, response.Code)
@@ -391,7 +392,7 @@ func TestAuthenticationSharesConcurrentHLSChecksAndRefreshesIdleExpiry(t *testin
 	if checks.Load() != 1 {
 		t.Fatalf("shared/active HLS requests performed %d derivations, want one", checks.Load())
 	}
-	instant.Add(int64(61 * time.Second))
+	instant.Add(int64(authCacheTTL + time.Second))
 	if response := authTestRequest(handler, "alice", authTestPassword, "192.0.2.1:4000"); response.Code != http.StatusNoContent || checks.Load() != 2 {
 		t.Fatalf("idle credential did not reauthenticate: status=%d checks=%d", response.Code, checks.Load())
 	}
@@ -456,7 +457,7 @@ func TestAuthenticationSharedWaitersBoundedCancelableAndRevocable(t *testing.T) 
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.flights) != 0 || len(a.cache) != 0 || a.pending != 0 {
+	if len(a.flights) != 0 || len(a.cache) != 0 || a.strangers.pending != 0 {
 		t.Fatal("shared check leaked state or cached revoked credentials")
 	}
 	for _, client := range a.clients {
@@ -492,7 +493,7 @@ func TestAuthenticationSharedFailureCountsOncePerPeer(t *testing.T) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.checks != 1 || len(a.flights) != 0 {
+	if a.strangers.checks != 1 || len(a.flights) != 0 {
 		t.Fatal("identical credentials did not share one expensive check")
 	}
 	for _, peer := range []string{"192.0.2.1", "192.0.2.2"} {
@@ -521,7 +522,7 @@ func TestAuthenticationBoundsGlobalChecksAndStateMaps(t *testing.T) {
 		t.Fatal("global cold-check limit interrupted verified HLS traffic")
 	}
 	a.mu.Lock()
-	a.checks = 0
+	a.strangers.checks = 0
 	clear(a.clients)
 	for i := 0; i < authMaxIPEntries; i++ {
 		a.clients[strconv.Itoa(i)] = &authIPBudget{started: a.now()}
