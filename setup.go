@@ -88,6 +88,7 @@ type setupWizard struct {
 	account    string // service account on Linux
 	publicPort int    // 0: local network only
 	username   string
+	tvOnly     bool // no password account can log in
 	password   []byte
 
 	mu   sync.Mutex
@@ -406,6 +407,7 @@ func (w *setupWizard) handOver() error {
 	}
 	var paths []string
 	for _, path := range []string{w.configPath, w.backupPath(), w.cfg.auth.usersFile, w.cfg.auth.usersFile + ".lock",
+		w.cfg.auth.devicesFile, w.cfg.auth.devicesFile + ".lock",
 		filepath.Join(base, ".secrets"), filepath.Join(base, ".acme"),
 		w.cfg.tls.certFile, w.cfg.tls.keyFile, filepath.Dir(w.cfg.tls.certFile), filepath.Dir(w.cfg.tls.keyFile)} {
 		if inside(path) {
@@ -707,7 +709,19 @@ func (w *setupWizard) setUpAccount(context.Context) error {
 			enabled = append(enabled, name)
 		}
 	}
-	if len(enabled) > 0 {
+	if len(enabled) == 0 {
+		devices, err := loadDeviceDatabase(w.cfg.auth.devicesFile)
+		if err == nil {
+			w.say("已绑定 %d 台电视，没有可用的密码账号。只用电视客户端观看时不需要密码账号。", len(devices.Accounts))
+			more, err := w.confirm("添加一个密码账号（供 VLC 等播放器使用）吗？", false)
+			if err != nil || !more {
+				w.tvOnly = err == nil
+				return err
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	} else {
 		w.say("已有 %d 个可用的播放账号。", len(enabled))
 		more, err := w.confirm("再添加一个账号吗？", false)
 		if err != nil || !more {
@@ -887,7 +901,7 @@ func (w *setupWizard) changeService(ctx context.Context) error {
 }
 
 func (w *setupWizard) verify(ctx context.Context) error {
-	if w.username == "" {
+	if w.username == "" && !w.tvOnly {
 		name, err := w.ask("输入一个已有账号来测试登录（按回车跳过）", "")
 		if err != nil {
 			return err
@@ -1010,16 +1024,22 @@ func (w *setupWizard) summary(ctx context.Context) {
 	if port != 443 {
 		host = net.JoinHostPort(host, strconv.Itoa(port))
 	}
-	local := localIP()
+	local, healthy := localIP(), "登录后应显示 ok"
+	if w.tvOnly {
+		healthy = "显示 TV login required（HTTP 401）就说明服务能连上"
+	}
 	w.say("\n播放地址：https://%s/hls/live.m3u8", host)
 	w.say("\n接下来：")
 	if w.publicPort == 0 {
 		w.say("1. 在路由器的本地 DNS 中，把 %s 指向 %s。", w.cfg.tls.serverName, local)
-		w.say("2. 用同一网络中的手机打开 https://%s/healthz，登录后应显示 ok。", host)
+		w.say("2. 用同一网络中的手机打开 https://%s/healthz，%s。", host, healthy)
 	} else {
 		w.say("1. 在路由器或云平台上，把公网 TCP %d 转发到 %s 的 TCP %d。", w.publicPort, local, w.values.ListenPort)
 		w.say("2. 把域名 %s 解析到你的公网 IP。", w.cfg.tls.serverName)
-		w.say("3. 手机关闭 Wi-Fi，用移动网络打开 https://%s/healthz，登录后应显示 ok。", host)
+		w.say("3. 手机关闭 Wi-Fi，用移动网络打开 https://%s/healthz，%s。", host, healthy)
+	}
+	if w.tvOnly {
+		w.say("没有密码账号，播放地址只供已绑定的电视使用。没有绑定的电视会显示二维码，用手机扫描即可绑定。")
 	}
 	lookup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

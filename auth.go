@@ -7,7 +7,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -28,8 +30,10 @@ const (
 )
 
 type authOptions struct {
-	enabled   bool
-	usersFile string
+	enabled     bool
+	usersFile   string
+	devicesFile string // "" or missing: no TV logins
+	serverName  string // part of what a TV signs
 }
 
 type authCacheEntry struct {
@@ -42,6 +46,9 @@ type authIPBudget struct {
 	started           time.Time
 	failures, pending int
 }
+
+// authBudgets holds the failures of each address.
+type authBudgets map[string]*authIPBudget
 
 // authPool limits password derivations. Trusted clients have a pool of their
 // own, so strangers guessing passwords cannot keep a real viewer out.
@@ -62,6 +69,7 @@ type authFlight struct {
 type authenticator struct {
 	options   authOptions
 	guard     *clientGuard
+	devices   *deviceLogin
 	secret    [32]byte
 	dummyHash string
 	verify    func(string, []byte) bool
@@ -72,7 +80,7 @@ type authenticator struct {
 	lastLoad  time.Time
 	revision  uint64
 	cache     map[[32]byte]authCacheEntry
-	clients   map[string]*authIPBudget
+	clients   authBudgets
 	flights   map[[32]byte]*authFlight
 	strangers authPool
 	known     authPool
@@ -80,7 +88,7 @@ type authenticator struct {
 
 func newAuthenticator(options authOptions) (*authenticator, error) {
 	a := &authenticator{options: options, guard: newClientGuard(), verify: verifyPassword, now: time.Now,
-		cache: make(map[[32]byte]authCacheEntry), clients: make(map[string]*authIPBudget),
+		cache: make(map[[32]byte]authCacheEntry), clients: make(authBudgets),
 		flights: make(map[[32]byte]*authFlight)}
 	if !options.enabled {
 		a.guard.expectLogins = false
@@ -92,21 +100,36 @@ func newAuthenticator(options authOptions) (*authenticator, error) {
 	if _, err := rand.Read(a.secret[:]); err != nil {
 		return nil, errors.New("could not initialize authentication")
 	}
+	a.lastLoad, a.revision = a.now(), 1
+	a.devices = newDeviceLogin(options, a.guard, a.lastLoad)
 	users, err := loadUserDatabase(options.usersFile)
 	if err != nil {
-		return nil, fmt.Errorf("load authentication users: %w", err)
+		err = fmt.Errorf("load authentication users: %w", err)
+	} else if !hasEnabledUser(users) {
+		err = errNoEnabledUser
 	}
-	if !hasEnabledUser(users) {
-		return nil, errors.New("authentication requires at least one enabled user; create one with the users command")
+	if err != nil {
+		if a.devices.state != devicesOn {
+			return nil, errors.Join(err, a.devices.loadErr)
+		}
+		if !noPasswordAccounts(err) {
+			log.Printf("authentication: only bound TVs can log in: %v", err)
+		}
+		users = nil
 	}
-	a.users, a.lastLoad, a.revision = users, a.now(), 1
+	a.users, a.loadErr = users, err
 	// Unknown usernames perform the same password derivation as known users.
 	// This value can never authorize a request because user existence is also checked.
-	a.dummyHash, err = hashPassword([]byte("TVB-unknown-user-verification-only"))
-	if err != nil {
-		return nil, errors.New("could not initialize password verification")
-	}
+	a.dummyHash = encodePasswordHash(make([]byte, passwordSaltBytes), make([]byte, passwordHashBytes))
 	return a, nil
+}
+
+var errNoEnabledUser = errors.New("authentication requires at least one enabled user; create one with the users command")
+
+// noPasswordAccounts tells the deliberate absence of password accounts from a
+// users file that is broken.
+func noPasswordAccounts(err error) bool {
+	return errors.Is(err, errNoEnabledUser) || errors.Is(err, os.ErrNotExist)
 }
 
 func hasEnabledUser(users map[string]authUser) bool {
@@ -142,7 +165,7 @@ func (a *authenticator) reloadLocked(now time.Time) {
 	a.lastLoad = now
 	users, err := loadUserDatabase(a.options.usersFile)
 	if err == nil && !hasEnabledUser(users) {
-		err = errors.New("no enabled authentication users")
+		err = errNoEnabledUser
 	}
 	changed := err != nil || a.loadErr != nil || !sameAuthUsers(a.users, users)
 	if changed {
@@ -179,30 +202,30 @@ func authRetrySeconds(remaining time.Duration) int {
 // Reserve failure-budget space before starting a derivation, so simultaneous
 // failed requests cannot race past the per-IP bound. Verified cache hits bypass
 // these gates, allowing an active HLS player to continue during bad attempts.
-func (a *authenticator) reserveClientLocked(ip string, trusted bool, now time.Time) (*authIPBudget, int) {
-	client := a.clients[ip]
+func (b authBudgets) reserve(ip string, trusted bool, now time.Time) (*authIPBudget, int) {
+	client := b[ip]
 	if client != nil && now.Sub(client.started) >= authRateWindow && client.pending == 0 {
-		delete(a.clients, ip)
+		delete(b, ip)
 		client = nil
 	}
 	if client != nil && client.failures+client.pending >= authMaxFailuresPerIP {
 		return nil, authRetrySeconds(authRateWindow - now.Sub(client.started))
 	}
 	if client == nil {
-		if len(a.clients) >= authMaxIPEntries {
-			for key, item := range a.clients {
+		if len(b) >= authMaxIPEntries {
+			for key, item := range b {
 				if item.pending == 0 && now.Sub(item.started) >= authRateWindow {
-					delete(a.clients, key)
+					delete(b, key)
 				}
 			}
 			// The number of trusted addresses is bounded by the guard and the
 			// local network, so they may exceed a table filled by strangers.
-			if len(a.clients) >= authMaxIPEntries && !trusted {
+			if len(b) >= authMaxIPEntries && !trusted {
 				return nil, 60
 			}
 		}
 		client = &authIPBudget{started: now}
-		a.clients[ip] = client
+		b[ip] = client
 	}
 	client.pending++
 	return client, 0
@@ -222,7 +245,7 @@ func (a *authenticator) reserveLocked(ip string, now time.Time) (*authIPBudget, 
 	if pool.checks >= authMaxChecksPerMinute {
 		return nil, nil, authRetrySeconds(authRateWindow - now.Sub(pool.started))
 	}
-	client, retry := a.reserveClientLocked(ip, trusted, now)
+	client, retry := a.clients.reserve(ip, trusted, now)
 	if retry > 0 {
 		return nil, nil, retry
 	}
@@ -289,15 +312,31 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 		}
 		w.Header().Add("Vary", "Authorization")
 		now := a.now()
+		ip := clientKey(request.RemoteAddr)
+		devices := a.devices.refresh(now)
+		if a.devices.serve(w, request, next, devices, ip, now) {
+			return
+		}
 		a.mu.Lock()
 		a.reloadLocked(now)
-		unavailable := a.loadErr != nil
+		loadErr := a.loadErr
 		a.mu.Unlock()
+		if loadErr != nil && devices == devicesOn && noPasswordAccounts(loadErr) {
+			event := guardMissingLogin
+			if _, _, ok := request.BasicAuth(); ok {
+				event = guardWrongLogin
+			}
+			a.guard.note(event, ip)
+			deviceUnauthorized(w, "")
+			return
+		}
+		// With bound TVs the server also starts with a broken users file, and
+		// "update" takes anything but 200 and 401 from /healthz for a failure.
+		unavailable := loadErr != nil && (devices != devicesOn || request.Header.Get("Authorization") != "")
 		if unavailable {
 			authFailure(w, http.StatusServiceUnavailable, 1)
 			return
 		}
-		ip := clientKey(request.RemoteAddr)
 		headers := request.Header.Values("Authorization")
 		if len(headers) != 1 || len(headers[0]) > 4096 {
 			a.guard.note(guardMissingLogin, ip)
@@ -337,7 +376,7 @@ func (a *authenticator) Wrap(next http.Handler) http.Handler {
 			// One identical guess counts once per peer, including peers that
 			// join a shared check. Different guesses retain independent budgets.
 			if pending.clients[ip] == nil {
-				budget, retry := a.reserveClientLocked(ip, a.guard.isTrusted(ip, now), now)
+				budget, retry := a.clients.reserve(ip, a.guard.isTrusted(ip, now), now)
 				if retry > 0 {
 					a.mu.Unlock()
 					a.guard.note(guardRateLimited, ip)

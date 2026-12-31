@@ -56,6 +56,8 @@ func runSubcommand(args []string) (bool, error) {
 	switch args[0] {
 	case "users":
 		return true, runUsersCLI(args[1:])
+	case "devices":
+		return true, runDevicesCLI(args[1:], os.Stdout)
 	case "tls-check":
 		return true, runTLSCheck(args[1:], os.Stdout)
 	case "service":

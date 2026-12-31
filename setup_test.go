@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -317,6 +318,30 @@ func TestSetupFreshInstallAndRepeat(t *testing.T) {
 	}
 	if !reflect.DeepEqual(rig.server.calls, []string{"install", "restart", "restart"}) || rig.server.stop == nil {
 		t.Fatalf("calls=%v", rig.server.calls)
+	}
+}
+
+// Without a password account nobody can log in with a browser.
+func TestSetupWithOnlyTVs(t *testing.T) {
+	t.Parallel()
+	rig := newSetupRig(t)
+	inviteTestAccount(t, filepath.Join(rig.dir, ".devices.json"), "mum", time.Now(), time.Hour)
+	err := rig.execute(t, join([2]string{"安装在这里", ""}, setupSettings, setupSecrets,
+		[2]string{"添加一个密码账号", ""}, [2]string{"安装并启动", ""})...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, rig.output)
+	}
+	output := rig.output.String()
+	if strings.Contains(output, "登录后应显示 ok") || !strings.Contains(output, "/healthz，显示 TV login required") || !strings.Contains(output, "会显示二维码") {
+		t.Fatal(output)
+	}
+	response, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: rig.roots, ServerName: "tv.example.org"}}}).Get(fmt.Sprintf("https://127.0.0.1:%d/healthz", rig.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if body, _ := io.ReadAll(response.Body); response.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), "TV login required") {
+		t.Fatalf("%d %q", response.StatusCode, body)
 	}
 }
 

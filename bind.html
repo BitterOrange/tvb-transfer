@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>绑定电视</title>
+<style>
+body { max-width: 30rem; margin: 0 auto; padding: 1rem; font: 1.125rem/1.6 system-ui, sans-serif; color: #1a1a1a; background: #fff; }
+h1 { font-size: 1.6rem; }
+label { display: block; margin-top: 1rem; font-weight: 600; }
+input { box-sizing: border-box; width: 100%; padding: .7rem; font: 1.5rem ui-monospace, monospace; border: 2px solid #767676; border-radius: .5rem; }
+button { width: 100%; margin-top: 1.5rem; padding: .9rem; font-size: 1.25rem; color: #fff; background: #0b57d0; border: 0; border-radius: .5rem; }
+.message { padding: .8rem; border-left: .3rem solid #b3261e; background: #fceeee; }
+.done { border-color: #146c2e; background: #ecf6ee; }
+.id { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.note { margin-top: 2rem; font-size: 1rem; color: #444; }
+</style>
+</head>
+<body>
+<h1>绑定电视</h1>
+{{- if .Message}}
+<p class="message{{if .Done}} done{{end}}" role="status">{{.Message}}</p>
+{{- end}}
+{{- if .Replace}}
+<p class="message">账号“{{.Replace}}”已经绑定了另一台电视。继续后，那台电视将不能再播放。</p>
+<form method="post" action="/bind">
+<input type="hidden" name="device" value="{{.Device}}">
+<input type="hidden" name="check" value="{{.Check}}">
+<input type="hidden" name="code" value="{{.Code}}">
+<input type="hidden" name="replace" value="yes">
+<button type="submit">改为绑定这台电视</button>
+</form>
+<p>不想更换的话，直接关闭这个页面。邀请码没有用掉。</p>
+{{- else if and .Device (not .Done)}}
+<p>只有您自己正看着这台电视时才继续。</p>
+<form method="post" action="/bind" autocomplete="off">
+<input type="hidden" name="device" value="{{.Device}}">
+<label for="check">电视上显示的六位核对码</label>
+<input id="check" name="check" inputmode="numeric" maxlength="12" required>
+<label for="code">邀请码</label>
+<input id="code" name="code" value="{{.Code}}" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="32" placeholder="XXXX-XXXX-XXXX" required>
+<button type="submit">绑定</button>
+</form>
+<p class="note">没有邀请码时，把这个设备编号发给管理员：<br><span class="id">{{.Device}}</span></p>
+{{- end}}
+</body>
+</html>

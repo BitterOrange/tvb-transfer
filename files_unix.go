@@ -48,7 +48,7 @@ func checkFileOwner(directory string) error {
 	if owner, err := user.LookupId(name[1:]); err == nil {
 		name = owner.Username
 	}
-	return fmt.Errorf("%s belongs to user %s; run this command as that user: sudo -u '%s' ./tvb-transfer cert ...", directory, name, name)
+	return fmt.Errorf("%s belongs to user %s; run this command as that user: sudo -u '%s' ./tvb-transfer ...", directory, name, name)
 }
 
 // holdSignals keeps a critical section running when the terminal closes. The

@@ -17,6 +17,8 @@ lego.exe
 .certs-staging/
 .users.json
 .users.json.lock
+.devices.json
+.devices.json.lock
 .secrets/
 .acme/
 .acme-staging/
