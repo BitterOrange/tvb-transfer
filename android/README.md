@@ -78,6 +78,8 @@ Windows PowerShell：
 | `config/` | 配置解析与校验、Keystore 加密存储、adb 配置入口 `ProvisionProvider` |
 | `network/` | 只向配置的服务器附加 Basic 认证；`AuthGate` 是 401/429 的统一等待闸门 |
 | `player/` | 唯一的播放器与恢复控制器、错误分类、重试间隔、音轨选择、每种分辨率使用新解码器的 `VideoRenderers` |
+| `adb/` | 与本机无线调试配对和通信的最小实现（SPAKE2、TLS、adb 协议、端口发现），只连接 `127.0.0.1` |
+| `home/` | "设为默认桌面"：临时手机页面 `PhonePage`、流程 `HomeSetup`、固定命令与失败恢复 `HomeSwitch`、保持页面可用的前台服务 |
 | `recovery/` | 崩溃记录、崩溃循环检测（安全模式）、小型状态存储 |
 | `ui/` | 隐藏按键序列、维护页、切换清晰度时的淡入过渡 `QualityFade` |
 
@@ -86,5 +88,5 @@ Windows PowerShell：
 - 所有重试触发（Home、唤醒、网络恢复、看门狗）都必须经过 `PlaybackController`。服务端每个 IP 每分钟只允许 5 次登录失败，绕过闸门会把自己锁在外面。
 - 日志、诊断页和崩溃记录只写类名与错误码；异常消息和 URL 可能带签名地址。release 版关闭 Media3 自身的日志，debug 版保留，其中会出现服务器地址。
 - 主 Activity 必须导出，因此忽略所有 Intent extras；配置只能从 `ProvisionProvider`（要求 `android.permission.DUMP`）或维护页进入。
-- 不要在代码里停用原生桌面。
+- 只有在有人配对并在手机页面上确认后，才能停用原生桌面，绝不自动执行。发给 adb 的命令全部固定写在 `HomeSwitch.kt`，不接受外部输入。
 - 依赖版本整组固定在 `gradle/libs.versions.toml`；Media3 的多数接口标为 `@UnstableApi`，升级后要重跑全部测试并复查 `player/`。
