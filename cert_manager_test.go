@@ -190,6 +190,8 @@ func (s *fakeACME) sign(csrDER []byte) []byte {
 
 // fakeDNS stands in for AliDNS.
 type fakeDNS struct {
+	values      map[string]bool // refused when repeated, like AliDNS does
+	cleanUpErr  error
 	server      *fakeACME
 	credentials certCredentials
 	err         error
@@ -208,10 +210,18 @@ func (d *fakeDNS) change(name string, present bool) error {
 	}
 	return nil
 }
-func (d *fakeDNS) Present(_ context.Context, domain, _, _ string) error {
+func (d *fakeDNS) Present(_ context.Context, domain, _, value string) error {
+	if d.values[value] {
+		return errors.New("DomainRecordDuplicate")
+	}
+	d.values[value] = true
 	return d.change(domain, true)
 }
-func (d *fakeDNS) CleanUp(_ context.Context, domain, _, _ string) error {
+func (d *fakeDNS) CleanUp(_ context.Context, domain, _, value string) error {
+	if d.cleanUpErr != nil {
+		return d.cleanUpErr
+	}
+	delete(d.values, value)
 	return d.change(domain, false)
 }
 
@@ -219,14 +229,14 @@ func newTestCertManager(t *testing.T) (*certManager, *fakeACME, *fakeDNS) {
 	t.Helper()
 	server := newFakeACME(t)
 	dir := t.TempDir()
-	cfg := config{baseDir: dir, tls: tlsOptions{enabled: true, serverName: "tv.example.org",
+	cfg := config{baseDir: dir, tls: tlsOptions{enabled: true, autoRenew: true, serverName: "tv.example.org",
 		certFile: filepath.Join(dir, ".certs", "fullchain.pem"), keyFile: filepath.Join(dir, ".certs", "privkey.pem")}}
 	manager, err := newCertManager(cfg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	manager.directory, manager.client = server.URL+"/directory", server.Client()
-	dns := &fakeDNS{server: server}
+	dns := &fakeDNS{server: server, values: map[string]bool{}}
 	manager.newProvider = func(credentials certCredentials) (challenge.Provider, []dns01.ChallengeOption, error) {
 		dns.credentials = credentials
 		return dns, []dns01.ChallengeOption{dns01.PropagationWait(0, true)}, nil
@@ -519,5 +529,30 @@ func TestExpiredCertificateIsRenewedAfterStart(t *testing.T) {
 	loader.checked = time.Time{}
 	if _, err := loader.getCertificate(nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCredentialTestSurvivesLeftoverRecord(t *testing.T) {
+	manager, _, dns := newTestCertManager(t)
+	dns.cleanUpErr = errors.New("Forbidden.RAM")
+	if err := manager.testCredentials(t.Context(), certCredentials{"id", "secret"}); err == nil {
+		t.Fatal("missing delete permission was not noticed")
+	}
+	dns.cleanUpErr = nil
+	if err := manager.testCredentials(t.Context(), certCredentials{"id", "secret"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCertStatusMentionsDisabledRenewal(t *testing.T) {
+	t.Parallel()
+	manager, _, _ := newTestCertManager(t)
+	mustSetUp(t, manager)
+	for off, want := range map[bool]string{false: "automatic renewal is set up", true: "auto_renew is false"} {
+		var out bytes.Buffer
+		manager.renewalOff = off
+		if err := manager.describe(&out); err != nil || !strings.Contains(out.String(), want) {
+			t.Fatalf("off=%t: %s %v", off, out.String(), err)
+		}
 	}
 }

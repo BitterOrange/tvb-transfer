@@ -77,6 +77,7 @@ type certManager struct {
 	stateDir          string
 	directory         string
 	resolvers         []string
+	renewalOff        bool // tls.auto_renew is false
 
 	now         func() time.Time
 	client      *http.Client // nil selects lego's default client
@@ -108,6 +109,7 @@ func newCertManager(cfg config, staging bool) (*certManager, error) {
 		stateDir:   filepath.Join(cfg.baseDir, ".acme"),
 		directory:  acmeProduction,
 		resolvers:  cfg.tls.dnsResolvers,
+		renewalOff: !cfg.tls.autoRenew,
 		now:        time.Now,
 	}
 	if staging {
@@ -273,12 +275,15 @@ func (m *certManager) setUp() bool {
 func (m *certManager) testCredentials(ctx context.Context, credentials certCredentials) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	// AliDNS refuses duplicates, so a record left by an interrupted test must
+	// not have the same value.
+	value := rand.Text()
 	provider, _, err := m.newProvider(credentials)
 	if err == nil {
-		err = provider.Present(ctx, m.domain, "test", "tvb-transfer-credential-test")
+		err = provider.Present(ctx, m.domain, "test", value)
 	}
 	if err == nil {
-		err = provider.CleanUp(ctx, m.domain, "test", "tvb-transfer-credential-test")
+		err = provider.CleanUp(ctx, m.domain, "test", value)
 	}
 	if err != nil {
 		return errors.New(credentials.redact(err.Error()))
@@ -518,6 +523,7 @@ func (m *certManager) loop(ctx context.Context) {
 		delay = 0 // nothing can be played until there is a certificate
 	}
 	warned := false
+	quickRetries := 3 // together below the limit of 5 failed validations per hour
 	for {
 		select {
 		case <-ctx.Done():
@@ -547,6 +553,11 @@ func (m *certManager) loop(ctx context.Context) {
 			log.Printf("certificate: renewed (%s)", expiry)
 		}
 		delay = m.nextDelay(leaf, err)
+		if leaf == nil && delay == certUrgentRetry && quickRetries > 0 {
+			// After a power cut the network often comes up later than we do.
+			quickRetries--
+			delay = 5 * time.Minute
+		}
 	}
 }
 
@@ -645,6 +656,8 @@ func (m *certManager) describe(out io.Writer) error {
 		fmt.Fprintln(out, err)
 	case err != nil:
 		return err
+	case m.renewalOff:
+		fmt.Fprintln(out, "tls.auto_renew is false in config.json; the relay does not renew this certificate")
 	default:
 		fmt.Fprintln(out, "automatic renewal is set up; the running relay checks twice a day")
 	}

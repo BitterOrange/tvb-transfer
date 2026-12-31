@@ -63,7 +63,7 @@ sudo -u tvb ./tvb-transfer cert setup
 
 服务启动几分钟后检查一次，之后约每 12 小时检查一次。剩余有效期不到三分之一（90 天的证书为 30 天），或 Let's Encrypt 要求提前更换时，就会续期。新证书先通过域名、有效期和私钥检查，才会替换旧证书；服务约 5 秒内自动加载，播放不中断。
 
-续期失败时，日志会写明原因和当前证书的到期时间，下次检查时重试；剩余不到 3 天时改为每小时重试。`/stats` 的 `certificate` 显示到期时间、最近一次检查和失败原因。也可以用命令查看：
+续期失败时，日志会写明原因和当前证书的到期时间，下次检查时重试；剩余不到 3 天时改为每小时重试；已经没有有效证书时，前几次每 5 分钟重试。`/stats` 的 `certificate` 显示到期时间、最近一次检查和失败原因。也可以用命令查看：
 
 ```powershell
 .\tvb-transfer.exe cert status
@@ -81,7 +81,7 @@ sudo -u tvb ./tvb-transfer cert setup
 
 以前用 `issue-renew-cert` 脚本和 lego 的部署，升级程序后：
 
-1. 运行一次 `cert setup`。它沿用已有的凭据、Let's Encrypt 账号和证书，未到期时不会重新签发。
+1. 确认 `config.json` 中没有 `"auto_renew": false`，再运行一次 `cert setup`。它沿用已有的凭据、Let's Encrypt 账号和证书，未到期时不会重新签发。
 2. 重启服务，十分钟后确认 `/stats` 的 `certificate` 中 `auto_renew` 为 `true` 且没有 `last_error`。
 3. 删除旧的续期任务。Windows：
 
@@ -129,14 +129,25 @@ nslookup -timeout=2 -retry=1 -type=TXT _acme-challenge.tvb.example.com 223.5.5.5
 
 ### 无法连接 Let's Encrypt 或阿里云
 
-签发直接连接这两个服务，不使用 `config.json` 中的 `proxy`。确实需要代理时，为运行程序的环境设置 `HTTPS_PROXY`，例如在当前终端中签发：
+签发直接连接这两个服务，不使用 `config.json` 中的 `proxy`。确实需要代理时，在 Windows 当前终端中这样签发：
 
 ```powershell
 $env:HTTPS_PROXY = 'http://127.0.0.1:7897'
-.\tvb-transfer.exe cert renew
+.\tvb-transfer.exe cert setup
 ```
 
-服务自动续期时需要系统级的环境变量，修改后重启服务。
+Linux：
+
+```bash
+sudo -u tvb env HTTPS_PROXY=http://127.0.0.1:7897 ./tvb-transfer cert setup
+```
+
+服务自动续期时也要设置。Windows 添加系统环境变量 `HTTPS_PROXY`，再重启电脑（只重启服务可能读不到新变量）。Linux 运行 `sudo systemctl edit tvb-transfer`，写入以下内容，再运行 `sudo systemctl restart tvb-transfer`：
+
+```ini
+[Service]
+Environment=HTTPS_PROXY=http://127.0.0.1:7897
+```
 
 ### 其他
 

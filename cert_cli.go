@@ -186,6 +186,9 @@ func (m *certManager) setup(ctx context.Context, options certOptions, prompt cer
 		fmt.Fprintln(out, "This is a test certificate. Run setup again without -staging for the real one.")
 		return nil
 	}
+	if m.renewalOff {
+		return nil
+	}
 	fmt.Fprintln(out, "If you scheduled the older issue-renew-cert script, remove that task: it is no longer needed.")
 	return nil
 }
