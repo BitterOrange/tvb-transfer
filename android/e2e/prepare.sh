@@ -3,6 +3,7 @@
 # throwaway CA, the relay with one account, and the release build of the app.
 # The app trusts system certificates only, so this build adds the test CA. It is
 # made from a copy of the sources and must never be published.
+# Usage: prepare.sh <work directory> [suite]
 set -euo pipefail
 
 work=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -10,10 +11,24 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$work"
 
 mkdir -p media
-ffmpeg -v error -y -f lavfi -i "testsrc2=size=640x360:rate=25" -t 600 \
-  -c:v libx264 -preset ultrafast -profile:v main -g 200 -keyint_min 200 -sc_threshold 0 -b:v 300k \
-  -f segment -segment_time 8 -segment_format mpegts media/v%03d.ts &
-pids=($!)
+quality=720p
+pids=()
+video() { # <name> <size> <bit rate> [filter]
+  ffmpeg -v error -y -f lavfi -i "testsrc2=size=$2:rate=25${4:+,$4}" -t 600 \
+    -c:v libx264 -preset ultrafast -profile:v main -g 200 -keyint_min 200 -sc_threshold 0 \
+    -b:v "$3" -minrate "$3" -maxrate "$3" -bufsize "$3" -x264-params nal-hrd=cbr \
+    -f segment -segment_time 8 -segment_format mpegts "media/$1%03d.ts" &
+  pids+=($!)
+}
+if [[ ${2:-} == quality ]]; then
+  quality=auto
+  # Two opposite corners show which resolution they come from.
+  corners() { echo "drawbox=0:0:iw/5:ih/5:$1:fill,drawbox=iw*4/5:ih*4/5:iw/5:ih/5:$1:fill"; }
+  video v 1280x720 1000k "$(corners lime)"
+  video h 1920x1080 4000k "$(corners magenta)"
+else
+  video v 640x360 300k
+fi
 for track in 1:440 2:880; do
   ffmpeg -v error -y -f lavfi -i "sine=frequency=${track#*:}:sample_rate=48000" -t 600 \
     -c:a aac -b:a 64k -f segment -segment_time 8 -segment_format mpegts "media/a${track%:*}_%03d.ts" &
@@ -28,9 +43,9 @@ openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 
 cat leaf.pem ca.pem > chain.pem
 
 (cd "$repo" && CGO_ENABLED=0 go build -trimpath -o "$work/relay" .)
-cat > relay.json <<'J'
+cat > relay.json <<J
 {"listen_host": "127.0.0.1", "listen_port": 8443, "proxy": "http://127.0.0.1:19090",
- "source": "http://upstream.test/master.m3u8", "quality": "720p", "live_delay": "30s",
+ "source": "http://upstream.test/master.m3u8", "quality": "$quality", "live_delay": "30s",
  "tls": {"enabled": true, "server_name": "relay.test", "cert_file": "chain.pem", "key_file": "leaf.key"},
  "auth": {"enabled": true, "users_file": "users-e2e.json"}}
 J

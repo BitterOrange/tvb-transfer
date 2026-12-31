@@ -1,15 +1,17 @@
 """Drives the app on a Google TV emulator against the real relay.
 
-Usage: run.py <work directory> <home|recovery|soak> [soak minutes]
+Usage: run.py <work directory> <home|recovery|quality|soak> [soak minutes]
 """
 import base64
 import json
 import os
 import re
 import signal
+import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import zlib
@@ -123,6 +125,47 @@ def start_relay():
     assert relay.poll() is None, "the relay did not start"
 
 
+class SlowLink:
+    """Sits between the app and the relay and limits the bytes per second."""
+
+    rate = None
+
+    def __init__(self):
+        server = socket.create_server(("127.0.0.1", 8443))
+        self.lock, self.free = threading.Lock(), 0.0
+        self.start(self.accept, server)
+
+    def start(self, action, *arguments):
+        threading.Thread(target=action, args=arguments, daemon=True).start()
+
+    def accept(self, server):
+        while True:
+            app = server.accept()[0]
+            relayed = socket.create_connection(("127.0.0.1", 8444))
+            self.start(self.copy, app, relayed, False)
+            self.start(self.copy, relayed, app, True)
+
+    def copy(self, source, target, limited):
+        try:
+            while data := source.recv(16384):
+                if limited and self.rate:
+                    with self.lock:
+                        self.free = max(self.free, time.time()) + len(data) / self.rate
+                        wait = self.free - time.time()
+                    time.sleep(max(wait, 0))
+                target.sendall(data)
+        except OSError:
+            pass
+        for end in source, target:
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+link = None
+
+
 def stop_relay():
     relay.terminate()
     relay.wait(20)
@@ -163,6 +206,14 @@ def setup():
         subprocess.run([ADB, "keygen", key], check=True)
     subprocess.Popen([sys.executable, f"{HERE}/origin.py", f"{WORK}/media"])
     subprocess.Popen(["sudo", sys.executable, f"{HERE}/dns.py"])
+    if SUITE == "quality":
+        global link
+        with open(f"{WORK}/relay.json") as file:
+            config = json.load(file)
+        config["listen_port"] = 8444
+        with open(f"{WORK}/relay.json", "w") as file:
+            json.dump(config, file)
+        link = SlowLink()
     start_relay()
     log(f"booted in {boot()} s")
     time.sleep(60)  # First-boot work of the system.
@@ -348,6 +399,39 @@ def update():
     return f"playing {wait_playing(60)} s after installing over the running app"
 
 
+def corners():
+    """The colours of two opposite corners, which name the resolution."""
+    width, height, pixels = screen()
+    found = []
+    for x, y in (width // 10, height // 10), (width * 9 // 10, height * 9 // 10):
+        at = (y * width + x) * 4
+        found.append(tuple(pixels[at : at + 3]))
+    return found
+
+
+def quality_changes():
+    before, seen, torn = pid(), [], []
+    is_high = lambda colour: colour[0] > colour[1]
+    for rate in (None, 250_000, None, 250_000, None):
+        link.rate, wanted = rate, rate is None
+        start, since = time.time(), None
+        while since is None or time.time() - since < 6:
+            assert time.time() - start < 180, f"still {corners()} with a limit of {rate} bytes/s, seen {seen}"
+            first, last = corners()
+            if max(abs(a - b) for a, b in zip(first, last)) > 40:
+                torn.append((first, last))
+                if len(torn) in (1, 4):
+                    shot(f"quality-torn-{len(torn)}")
+            if since is None and is_high(first) == wanted:
+                since = time.time()
+                seen.append(round(since - start))
+        assert is_playing(), "the picture stands still"
+        shot(f"quality-{len(seen)}-{'high' if wanted else 'low'}")
+    assert pid() == before, "the app was restarted"
+    assert not torn, f"{len(torn)} screens mixed two resolutions: {torn[:3]}"
+    return f"4 changes, on screen after {seen[1:]} s"
+
+
 def soak():
     before, end = pid(), time.time() + SOAK_MINUTES * 60
     samples, misses, memory = 0, [], []
@@ -387,6 +471,7 @@ SUITES = {
     "home": [replace_stock_launcher, home_and_back_keys, other_keys, system_settings, maintenance_page, standby],
     "recovery": [lambda: f"playing after {disable_stock(cold=False)} s", power_cuts, crash, crash_loop,
                  server_restart, network_outage, update],
+    "quality": [quality_changes],
     "soak": [lambda: f"playing after {disable_stock(cold=False)} s", soak],
 }
 
