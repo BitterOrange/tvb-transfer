@@ -37,6 +37,8 @@
 
 ## 首次签发
 
+`tvb-transfer setup` 安装向导已经包含这一步。只处理证书时，按下面操作。
+
 先在 `config.json` 中把 `tls.server_name` 改成自己的域名（仍为 `tvb.example.com` 时会拒绝运行），再在安装目录打开终端。Windows：
 
 ```powershell
@@ -78,6 +80,8 @@ sudo -u tvb ./tvb-transfer cert setup
 不希望程序续期时，在 `config.json` 的 `tls` 中写 `"auto_renew": false`。
 
 ## 从旧脚本切换
+
+运行 `tvb-transfer setup` 可以一次完成下面的步骤，它会先询问再删除名为 `tvb-transfer-renew` 的旧任务。手动切换时：
 
 以前用 `issue-renew-cert` 脚本和 lego 的部署，升级程序后：
 

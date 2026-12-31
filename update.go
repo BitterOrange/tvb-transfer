@@ -24,6 +24,7 @@ import (
 type installedService struct {
 	exe, config string
 	running     bool
+	user        string // systemd only
 }
 
 // updater replaces the program and puts the old one back if the new one does
@@ -304,15 +305,9 @@ func runProgram(ctx context.Context, program string, args ...string) (string, er
 // checkLocalRelay waits until the relay has answered for several seconds, so
 // that a program that starts and then crashes is noticed.
 func checkLocalRelay(ctx context.Context, cfg config) error {
-	host, port, err := net.SplitHostPort(cfg.listen)
+	address, err := localAddress(cfg.listen)
 	if err != nil {
 		return err
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-		host = "127.0.0.1"
-		if ip.To4() == nil {
-			host = "::1"
-		}
 	}
 	scheme := "http"
 	transport := &http.Transport{DisableKeepAlives: true}
@@ -323,7 +318,7 @@ func checkLocalRelay(ctx context.Context, cfg config) error {
 	}
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	probe := func() error {
-		response, err := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/healthz")
+		response, err := client.Get(scheme + "://" + address + "/healthz")
 		if err != nil {
 			return err
 		}
@@ -347,4 +342,19 @@ func checkLocalRelay(ctx context.Context, cfg config) error {
 		}
 	}
 	return nil
+}
+
+// localAddress returns the address under which this computer reaches listen.
+func localAddress(listen string) (string, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", err
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+		if ip != nil && ip.To4() == nil {
+			host = "::1"
+		}
+	}
+	return net.JoinHostPort(host, port), nil
 }

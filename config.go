@@ -138,22 +138,24 @@ func parseConfigAt(args []string, executable, cwd string) (config, bool, int, er
 		baseDirectory = filepath.Dir(configPath)
 	}
 	cfg.baseDir = baseDirectory
-	resolve := func(path string) string {
-		if filepath.IsAbs(path) {
-			return filepath.Clean(path)
-		}
-		return filepath.Join(baseDirectory, path)
-	}
-	cfg.tls.certFile = resolve(cfg.tls.certFile)
-	cfg.tls.keyFile = resolve(cfg.tls.keyFile)
-	cfg.auth.usersFile = resolve(cfg.auth.usersFile)
+	cfg.resolvePaths()
 	return cfg, options.probe, options.probeSegments, err
+}
+
+// resolvePaths makes the certificate and account paths absolute.
+func (c *config) resolvePaths() {
+	for _, path := range []*string{&c.tls.certFile, &c.tls.keyFile, &c.auth.usersFile} {
+		if !filepath.IsAbs(*path) {
+			*path = filepath.Join(c.baseDir, *path)
+		}
+		*path = filepath.Clean(*path)
+	}
 }
 
 func parseConfigFlags(args []string, values *fileConfig) (configFlags, error) {
 	flags := flag.NewFlagSet("tvb-transfer", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: tvb-transfer [options]\n       tvb-transfer users [-config file] add|passwd|disable|enable <username>\n       tvb-transfer users [-config file] list\n       tvb-transfer tls-check -cert chain.pem -key key.pem -server-name hostname\n       tvb-transfer service install|uninstall|start|stop|restart|status|print-unit [service options]\n\nHTTPS and account authentication are enabled by default; see README.md and CERTIFICATES.md.\n\nOptions:")
+		fmt.Fprintln(flags.Output(), "Usage: tvb-transfer [options]\n       tvb-transfer setup\n       tvb-transfer users [-config file] add|passwd|disable|enable <username>\n       tvb-transfer users [-config file] list\n       tvb-transfer tls-check -cert chain.pem -key key.pem -server-name hostname\n       tvb-transfer service install|uninstall|start|stop|restart|status|print-unit [service options]\n\nHTTPS and account authentication are enabled by default; see README.md and CERTIFICATES.md.\n\nOptions:")
 		flags.PrintDefaults()
 	}
 	var options configFlags

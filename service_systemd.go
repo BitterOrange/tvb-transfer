@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -299,7 +300,7 @@ func (c *systemdController) ResetFailed(options serviceOptions) {
 	_ = c.run("systemctl", "reset-failed", options.name)
 }
 
-// parseSystemdShow reads "systemctl show -p LoadState,ActiveState,ExecStart".
+// parseSystemdShow reads "systemctl show -p LoadState,ActiveState,ExecStart,User".
 // The unit generator refuses paths with spaces, so argv[] can be split.
 func parseSystemdShow(output string) (*installedService, error) {
 	properties := map[string]string{}
@@ -311,7 +312,7 @@ func parseSystemdShow(output string) (*installedService, error) {
 	if properties["LoadState"] != "loaded" {
 		return nil, nil
 	}
-	service := &installedService{}
+	service := &installedService{user: cmp.Or(properties["User"], "root")}
 	switch properties["ActiveState"] {
 	case "active", "activating", "reloading":
 		service.running = true

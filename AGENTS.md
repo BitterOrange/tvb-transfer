@@ -41,13 +41,14 @@
 - **tls**：最低 TLS 1.2；SNI 必须存在且等于 `tls.server_name`（配置为 IP 时可以没有）；约每 5 秒在新握手时尝试重载 PEM，失败时保留上一对有效证书，过期证书绝不继续提供。
 - **service**：`tvb-transfer service install|uninstall|start|stop|restart|status|print-unit`。Windows：LocalSystem、自动（延迟启动）、恢复策略 5s/10s/30s、日志 `logs\<name>.log`（10 MiB 轮转 3 份）+ 事件日志；启动在证书加载和端口绑定后才报告 Running。Linux：生成加固的 systemd unit（`ProtectSystem=strict`，只有配置目录可写，`Restart=on-failure`），日志走 journald；默认用 `$SUDO_USER`，root 必须显式 `-user root`。
 - **证书续期**：`tvb-transfer cert setup|renew|status`，内置 lego v5 库 + AliDNS DNS-01。服务内每 12 小时左右检查一次，失败只记日志，绝不影响播放。启动时证书无效但已设置续期的，照常启动、拒绝所有连接并立即续期，绝不回退为明文。凭据在 `.secrets/`，ACME 账号和证书状态按 lego 的目录格式存在 `.acme/`，部署到 `tls.cert_file`/`tls.key_file`。旧脚本 `issue-renew-cert.ps1` / `.sh` 使用相同的目录和锁文件，两者必须能以任意顺序运行；续期后必须同时更新 `.acme/certificates/`，否则旧脚本会把旧证书部署回来。
+- **安装向导**：`tvb-transfer setup` 只串联已有功能，用简体中文提问（`cert setup` 也是；日志和其他命令用英文）。没有服务时，上游测试后即保存配置，便于重试；已有服务时，配置与重启一起生效，失败则恢复配置和证书。写配置时省略默认的 `auto_renew`、`dns_resolvers`，否则旧版本无法读取、不能回退。不停用、不删除其他软件，只提示；不放宽用户已收窄的防火墙来源限制。Linux 上以 root 运行，每一步之后把新文件交给服务用户，不改动安装目录以外文件的所有者。
 - **升级**：`tvb-transfer update` 经代理下载 Release，验签、核对校验值，用新程序执行 `version` 和 `check -config`，再停止服务、替换、启动并持续探测 `/healthz`，失败则换回旧程序。默认只提示新版本，不自动升级。**已安装的旧版本依赖以下约定，修改会使它们无法升级**：资产名 `SHA256SUMS.txt`、`SHA256SUMS.txt.sig`、`tvb-transfer-<os>-<arch>.tar.gz|.zip`，包内路径 `tvb-transfer-<os>-<arch>/tvb-transfer[.exe]`，子命令 `version` 和 `check -config`，签名密钥 `release-key.pub`（即 TV app 的签名密钥）。
 
 ### 文件职责表
 
 | 文件 | 职责 |
 | --- | --- |
-| `main.go` | 入口；子命令分发（`users`、`cert`、`check`、`update`、`version`、`tls-check`、`service`）；组装 HTTP 客户端、relay、TLS、认证并运行 HTTPS 服务；信号/SCM 优雅退出 |
+| `main.go` | 入口；子命令分发（`setup`、`users`、`cert`、`check`、`update`、`version`、`tls-check`、`service`）；组装 HTTP 客户端、relay、TLS、认证并运行 HTTPS 服务；信号/SCM 优雅退出 |
 | `config.go` | 配置结构、默认值、`config.json` 查找（程序旁 → 当前目录）、严格 JSON 解析（拒绝未知字段与 null）、CLI 覆盖、校验、相对路径解析 |
 | `source.go` | 解析官方接口得到签名 HLS 主清单地址；过期与强制刷新；URL 校验 |
 | `fetcher.go` | 上游下载：缓存、请求合并、重试、并发限制、统计、错误脱敏 |
@@ -65,6 +66,8 @@
 | `cert_manager.go` / `cert_cli.go` | 证书签发、续期循环、部署与状态；`cert` 子命令 |
 | `files_unix.go` / `files_windows.go` | 私密目录权限、与旧脚本共用的锁、文件属主 |
 | `release_client.go` / `release-key.pub` | 查找、下载并验证 Release；内置的签名公钥 |
+| `setup.go` | `setup` 安装向导：步骤、提问、写配置、失败恢复和本机验证 |
+| `setup_windows.go` / `setup_linux.go` / `setup_other.go` | 向导用到的系统操作：权限、端口占用、服务用户、防火墙、删除旧续期任务 |
 | `update.go` | `update` 子命令：替换程序、健康检查、回退 |
 | `version.go` | 版本号，由发布构建写入，默认 `dev` |
 | `probe.go` | `-probe` 上游诊断：画质、分片耗时、密钥/init 可达性 |
@@ -75,7 +78,7 @@
 | `service_other.go` | 其他平台：服务子命令返回不支持 |
 | `service_log.go` | Windows 服务日志的按大小轮转写入器 |
 | `*_test.go` | 单元/集成测试（`hls_auth_integration_test.go` 用临时 CA 覆盖 HTTPS+认证的完整 HLS 流程；`service_windows_test.go` 仅 Windows 编译） |
-| `service_update_test.go`、`testdata/broken/` | 在一次性 CI 机器上对真实系统服务测试升级和回退，本地自动跳过 |
+| `service_update_test.go`、`testdata/broken/`、`setup_test.go` 的 `TestServiceSetup` | 在一次性 CI 机器上对真实系统服务测试安装向导、升级和回退，本地自动跳过 |
 | `tools/notices/main.go` | 生成 `THIRD_PARTY_NOTICES.txt`；依赖变化后必须重新运行，否则打包失败 |
 | `tools/release/main.go` | 跨平台打包：交叉编译、PE/ELF 架构检查、zip/tar.gz、`SHA256SUMS.txt` |
 | `build-release.ps1` | Windows 下调用 `go run ./tools/release` 的包装脚本（本地 `.tools/` 缓存） |
@@ -129,6 +132,7 @@
 | 路径 | 内容 | 入库 |
 | --- | --- | --- |
 | `config.json` | 本地部署配置 | **否**（`.gitignore`）；从 `config.example.json` 复制 |
+| `.config.json.bak` | 安装向导修改配置前的备份 | **否** |
 | `config.example.json` | 公开模板 | 是 |
 | `.certs/fullchain.pem`、`.certs/privkey.pem` | 生产证书与私钥 | **否** |
 | `.certs-staging/` | 测试 CA 证书 | **否** |
@@ -184,7 +188,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
   sudo ./tvb-transfer service install -user tvb
   ```
 
-- **开发环境中禁止**对真实系统运行安装器（`systemctl`、`sc.exe`、`schtasks`、`service install`）、运行 lego、`cert setup`/`cert renew`，或访问网络；服务和脚本逻辑通过注入的假实现做测试（参见 `service_test.go` 的 `fakeController`、`testSystemd`）。
+- **开发环境中禁止**对真实系统运行安装器（`systemctl`、`sc.exe`、`schtasks`、`service install`、`setup`）、运行 lego、`cert setup`/`cert renew`，或访问网络；服务和脚本逻辑通过注入的假实现做测试（参见 `service_test.go` 的 `fakeController`、`testSystemd`）。
 
 ## 5. 安全与协作约定
 

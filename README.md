@@ -15,7 +15,7 @@ Go 实现的 HTTPS/HLS 转发服务。官方接口、音视频清单、分片及
 | `dist/tvb-transfer-linux-arm64.tar.gz` | Linux ARM64 |
 | `dist/SHA256SUMS.txt` | 程序和压缩包校验值 |
 
-解压后程序与 `config.json` 位于同一目录。发布包中的 `config.json` 由仓库的 `config.example.json` 生成，首次使用需把 `tls.server_name` 改成自己的域名。Linux 包另含 `deploy/systemd/` 下的旧版续期 timer 模板。转发服务无需安装 Go、FFmpeg、lego 或额外 DLL，证书由程序自己签发和续期；以后[用一条命令升级](#升级)。完成下面的首次配置后，可先在前台运行验证，再[安装为系统服务](#安装为系统服务)：
+解压后程序与 `config.json` 位于同一目录。发布包中的 `config.json` 由仓库的 `config.example.json` 生成，首次使用由安装向导填写，也可以手动把 `tls.server_name` 改成自己的域名。Linux 包另含 `deploy/systemd/` 下的旧版续期 timer 模板。转发服务无需安装 Go、FFmpeg、lego 或额外 DLL，证书由程序自己签发和续期；以后[用一条命令升级](#升级)。最简单的安装方法是下面的[安装向导](#快速安装推荐)。手动安装时，完成[配置](#手动配置与账号)后可先在前台运行验证，再[安装为系统服务](#安装为系统服务)：
 
 ```powershell
 .\tvb-transfer.exe
@@ -25,7 +25,37 @@ Linux 解压对应架构的包后运行 `./tvb-transfer`。压缩包中的程序
 
 用 **VLC 3.0.24** 打开 `https://tvb.example.com:8443/hls/live.m3u8`，在播放器认证提示中输入账号密码。VLC 3.0.16 的旧分片下载器不能复用 Basic 登录凭据，会出现主清单正常但分片 401，需升级播放器。原 `/live.m3u8` 在 HTTPS 下自动跳转至该入口。应始终使用证书覆盖的域名，不要改成 IP 或旧域名。前台运行时日志只输出到控制台，按 `Ctrl+C` 退出；作为系统服务运行时，Windows 写入程序目录下的 `logs\tvb-transfer.log`，Linux 由 journald 收集。正式部署请安装为系统服务，无需保持终端登录；开发工具的受限账户可能无法接受外部设备连接。
 
-## 首次配置与账号
+## 快速安装（推荐）
+
+准备好以下几项，再运行安装向导：
+
+- 自己的域名，解析由阿里云 DNS 管理；以及专用 RAM 用户的 AccessKey，准备方法见 [CERTIFICATES.md](CERTIFICATES.md#准备专用-ram-凭据)。
+- 一个能访问 TVB 的 HTTP 代理，默认 `http://127.0.0.1:7897`。
+- 长期存放程序的目录，例如 `D:\tvb-transfer` 或 `/opt/tvb-transfer`。解压后把程序目录移到那里，安装后不要再移动。
+
+Windows 用**管理员** PowerShell，在安装目录运行：
+
+```powershell
+.\tvb-transfer.exe setup
+```
+
+Linux（需要 systemd）：
+
+```bash
+sudo ./tvb-transfer setup
+```
+
+向导依次询问域名、端口、代理和画质，实际下载几个 TVB 分片来测试代理，然后签发证书、创建播放账号、安装并启动服务，最后在本机用真实域名登录并读取直播清单。Windows 会同时设置防火墙；Linux 会创建专用用户（默认 `tvb`），防火墙只给出提示。完成后按屏幕上的说明设置路由器端口转发，再用手机移动网络测试。
+
+- **可以反复运行。** 中途退出或想修改设置，重新运行即可，已完成的步骤会跳过，原有设置作为默认值。
+- **修改失败会恢复。** 已安装服务时，新设置要能正常运行才会保留，否则恢复原设置并重新启动。上一份配置保存为 `.config.json.bak`。
+- **不改动其他软件。** 发现 Caddy 等旧服务时只提示。本项目旧的续期任务会先询问再删除。
+- 密码和 AccessKey 只在终端输入，不显示，也不写入日志。
+- 公网端口只用于显示播放地址，不保存，因此每次都会询问。
+
+想自己逐步安装时，按下面几节操作。
+
+## 手动配置与账号
 
 从源码目录部署时，先复制配置模板（`config.json` 已加入 `.gitignore`，不会被提交；发布包已自带由模板生成的 `config.json`，可跳过复制）：
 
@@ -69,7 +99,7 @@ Argon2id 参数为 32 MiB、2 次迭代、1 路并行，每个账号独立随机
 
 ## 安装为系统服务
 
-程序自带服务管理子命令，不再需要第三方服务封装工具：
+[安装向导](#快速安装推荐)已经包含这一步。程序自带服务管理子命令，不再需要第三方服务封装工具：
 
 ```text
 tvb-transfer service install|uninstall|start|stop|restart|status|print-unit [-config PATH] [-name tvb-transfer] [-user USER] [-no-start]
@@ -152,7 +182,7 @@ Copy-Item D:\新版解压目录\tvb-transfer.exe .\tvb-transfer.exe -Force
 .\tvb-transfer.exe service start
 ```
 
-Linux 用 `sudo install -o tvb -g tvb -m 0755 新版目录/tvb-transfer ./tvb-transfer` 替换，前后同样停止和启动服务。然后运行一次 `cert setup`：它沿用已有的 `.secrets/`、`.acme/` 和 `.certs/`，证书未到期时不会重新签发。最后按 [CERTIFICATES.md](CERTIFICATES.md#从旧脚本切换) 删除旧的续期任务。
+Linux 用 `sudo install -o tvb -g tvb -m 0755 新版目录/tvb-transfer ./tvb-transfer` 替换，前后同样停止和启动服务。然后运行一次 `setup`：它沿用现有的配置、账号、凭据和证书，证书未到期时不会重新签发，最后询问是否删除旧的续期任务。
 
 ## 从旧版本迁移
 
@@ -176,7 +206,16 @@ Linux 用 `sudo install -o tvb -g tvb -m 0755 新版目录/tvb-transfer ./tvb-tr
 
 ### 从 Caddy + 第三方服务封装迁移（Windows Server 2025）
 
-旧部署由 Caddy 终止 HTTPS，并用第三方服务封装工具在后台运行程序。新版本由程序自身终止 TLS（证书自动续期并热加载）、作为原生 Windows 服务运行，Caddy 和封装工具都不再需要。按顺序操作（管理员 PowerShell）：
+旧部署由 Caddy 终止 HTTPS，并用第三方服务封装工具在后台运行程序。新版本由程序自身终止 TLS（证书自动续期并热加载）、作为原生 Windows 服务运行，Caddy 和封装工具都不再需要。
+
+**用安装向导（推荐）**，在管理员 PowerShell 中操作：
+
+1. 用 `Get-Service | Where-Object DisplayName -like '*tvb*'` 找到旧服务，`Stop-Service <旧服务名>`，再用封装工具自带的卸载命令或 `sc.exe delete <旧服务名>` 删除。从这时起播放会中断，直到第 4 步完成。
+2. 从 Caddyfile 删除播放域名的站点块并 `caddy reload`；Caddy 只服务于本项目时，直接停止并删除 Caddy 服务。
+3. 在原安装目录中用新的 `tvb-transfer.exe` 替换旧程序，不要复制发布包中的 `config.json`。旧版本使用 `certs/` 或 `users.json` 的，先按上一节处理。
+4. 运行 `.\tvb-transfer.exe setup`。原来公网端口转发到 Caddy 的端口时，把“本机端口”填成那个端口，就不用改路由器。
+
+**手动迁移**，按顺序操作（管理员 PowerShell）：
 
 1. **准备证书与配置**：先确认 `config.json` 中 `tls.enabled`、`auth.enabled` 均为 `true`，`tls.server_name` 为播放域名，`listen_port` 为路由器/云平台转发到本机的端口；再按 [CERTIFICATES.md](CERTIFICATES.md) 运行 `cert setup`，最后用 `.\tvb-transfer.exe check` 检查。签发使用 DNS-01，可在 Caddy 仍在运行时完成。
 2. **停止并删除旧封装服务**：用 `Get-Service | Where-Object DisplayName -like '*tvb*'` 找到旧服务名，`Stop-Service <旧服务名>`，再用封装工具自带的卸载命令或 `sc.exe delete <旧服务名>` 删除。新服务默认名为 `tvb-transfer`，若与旧服务同名，必须先删除旧服务，否则 `service install` 会拒绝。

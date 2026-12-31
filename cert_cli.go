@@ -30,16 +30,30 @@ Options:`
 type certPrompter struct {
 	line   func(prompt string) (string, error)
 	secret func(prompt string) (string, error)
+	// password returns the input unchanged; the caller clears it.
+	password func(prompt string) ([]byte, error)
 }
+
+var errBadCredentials = errors.New("凭据无效，没有保存")
 
 func terminalPrompter(in *os.File, out io.Writer) certPrompter {
 	interactive := func() error {
 		if in == nil || !term.IsTerminal(int(in.Fd())) {
-			return errors.New("cert setup requires an interactive terminal")
+			return errors.New("需要在终端中交互运行")
 		}
 		return nil
 	}
+	password := func(prompt string) ([]byte, error) {
+		if err := interactive(); err != nil {
+			return nil, err
+		}
+		fmt.Fprint(out, prompt)
+		answer, err := term.ReadPassword(int(in.Fd()))
+		fmt.Fprintln(out)
+		return answer, err
+	}
 	return certPrompter{
+		password: password,
 		line: func(prompt string) (string, error) {
 			if err := interactive(); err != nil {
 				return "", err
@@ -49,12 +63,7 @@ func terminalPrompter(in *os.File, out io.Writer) certPrompter {
 			return strings.TrimSpace(answer), err
 		},
 		secret: func(prompt string) (string, error) {
-			if err := interactive(); err != nil {
-				return "", err
-			}
-			fmt.Fprint(out, prompt)
-			answer, err := term.ReadPassword(int(in.Fd()))
-			fmt.Fprintln(out)
+			answer, err := password(prompt)
 			return strings.TrimSpace(string(answer)), err
 		},
 	}
@@ -137,58 +146,61 @@ func (m *certManager) setup(ctx context.Context, options certOptions, prompt cer
 	_, err := m.loadCredentials()
 	switch {
 	case err == nil && !options.replaceKeys:
-		fmt.Fprintf(out, "Using the AliDNS credentials stored in %s.\n", m.secretsDir)
+		fmt.Fprintf(out, "沿用已保存的阿里云凭据（%s）。\n", m.secretsDir)
 	case err != nil && !errors.Is(err, errCertNotSetUp) && !options.replaceKeys:
 		return err
 	default:
-		fmt.Fprintln(out, "Enter the AccessKey of a dedicated Alibaba Cloud RAM user (see CERTIFICATES.md). The input is hidden.")
+		fmt.Fprintln(out, "请输入阿里云专用 RAM 用户的 AccessKey（准备方法见 CERTIFICATES.md），输入时不显示。")
 		var credentials certCredentials
-		if credentials.id, err = prompt.secret("AccessKey ID: "); err != nil {
+		if credentials.id, err = prompt.secret("AccessKey ID："); err != nil {
 			return err
 		}
-		if credentials.secret, err = prompt.secret("AccessKey Secret: "); err != nil {
+		if credentials.secret, err = prompt.secret("AccessKey Secret："); err != nil {
 			return err
 		}
 		if credentials.id == "" || credentials.secret == "" {
-			return errors.New("both values are required; nothing was saved")
+			return fmt.Errorf("%w：两项都要填写", errBadCredentials)
 		}
-		fmt.Fprintln(out, "Testing them with a temporary DNS record...")
+		fmt.Fprintln(out, "正在用一条临时 DNS 记录测试凭据……")
 		if err := m.testCredentials(ctx, credentials); err != nil {
-			return fmt.Errorf("the credentials do not work, nothing was saved: %w", err)
+			return fmt.Errorf("%w：%w", errBadCredentials, err)
 		}
 		if err := m.saveCredentials(credentials); err != nil {
-			return fmt.Errorf("save credentials: %w", err)
+			return fmt.Errorf("保存凭据：%w", err)
 		}
-		fmt.Fprintf(out, "Saved in %s.\n", m.secretsDir)
+		fmt.Fprintf(out, "凭据有效，已保存在 %s。\n", m.secretsDir)
 	}
 	err = m.register(ctx, func(terms string) error {
-		fmt.Fprintf(out, "Let's Encrypt subscriber agreement: %s\n", terms)
-		answer, err := prompt.line("Type yes if you have read it and agree: ")
+		fmt.Fprintf(out, "Let's Encrypt 用户协议：%s\n", terms)
+		answer, err := prompt.line("已阅读并同意请输入 yes：")
 		if err != nil {
 			return err
 		}
 		if !strings.EqualFold(answer, "yes") {
-			return errors.New("the agreement was not accepted; no certificate was requested")
+			return errors.New("没有同意协议，未申请证书")
 		}
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Checking the certificate for %s. A new one can take several minutes.\n", m.domain)
+	fmt.Fprintf(out, "正在检查 %s 的证书，申请新证书可能需要几分钟……\n", m.domain)
 	if _, err := m.check(ctx, false); err != nil {
 		return err
 	}
-	if err := m.describe(out); err != nil {
-		return err
+	leaf := m.current()
+	if leaf == nil {
+		return errors.New("签发后仍没有有效证书")
 	}
+	fmt.Fprintf(out, "证书有效期至 %s。\n", leaf.NotAfter.Local().Format("2006-01-02"))
 	if options.staging {
-		fmt.Fprintln(out, "This is a test certificate. Run setup again without -staging for the real one.")
+		fmt.Fprintln(out, "这是测试证书。去掉 -staging 再运行一次，申请正式证书。")
 		return nil
 	}
 	if m.renewalOff {
+		fmt.Fprintln(out, "注意：config.json 中 tls.auto_renew 为 false，服务不会自动续期。")
 		return nil
 	}
-	fmt.Fprintln(out, "If you scheduled the older issue-renew-cert script, remove that task: it is no longer needed.")
+	fmt.Fprintln(out, "服务会自动续期。以前用脚本设置过续期任务的，现在可以删除。")
 	return nil
 }

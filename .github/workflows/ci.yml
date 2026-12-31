@@ -76,8 +76,9 @@ jobs:
       - env:
           SKIP: ${{ matrix.skip }}
         run: go test -count=1 ${SKIP:+-skip "$SKIP"} ./...
-      # Installs, updates and rolls back a real service on this disposable runner.
-      - name: Update a system service
+      # Installs, configures, updates and rolls back real services on this
+      # disposable runner.
+      - name: Set up and update a system service
         env:
           TVB_SERVICE_TEST: "1"
         run: |
@@ -85,7 +86,8 @@ jobs:
           if [[ $RUNNER_OS == Linux ]]; then
             elevate=(sudo -E env "PATH=$PATH")
           fi
-          "${elevate[@]}" go test -count=1 -v -run '^TestServiceUpdate$' . | tee service-test.log
+          "${elevate[@]}" go test -count=1 -v -run '^TestService(Setup|Update)$' . | tee service-test.log
+          grep -q -- '--- PASS: TestServiceSetup' service-test.log
           grep -q -- '--- PASS: TestServiceUpdate' service-test.log
 
   server-build:
