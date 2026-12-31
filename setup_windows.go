@@ -118,7 +118,7 @@ if (Get-NetFirewallRule -Name $env:TVB_RULE -ErrorAction SilentlyContinue) {
 	if localOnly {
 		return fmt.Sprintf("Windows 防火墙已放行 TCP %d，并保留了原有的来源限制（%s）。", port, remote), nil
 	}
-	return fmt.Sprintf("Windows 防火墙已放行 TCP %d，并保留了原有的来源限制（%s）。\n要允许外网访问，请运行：Set-NetFirewallRule -Name " + firewallRule + " -RemoteAddress Any", port, remote), nil
+	return fmt.Sprintf("Windows 防火墙已放行 TCP %d，并保留了原有的来源限制（%s）。\n要允许外网访问，请运行：Set-NetFirewallRule -Name "+firewallRule+" -RemoteAddress Any", port, remote), nil
 }
 
 func (windowsSetup) OldRenewal() func() error {
