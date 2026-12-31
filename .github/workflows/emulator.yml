@@ -63,9 +63,11 @@ jobs:
           export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
           mkdir -p "$ANDROID_AVD_HOME"
           image="system-images;android-34;google-tv;x86"
+          # The player never chooses more lines than the screen has.
+          device=${{ matrix.suite == 'quality' && 'tv_1080p' || 'tv_720p' }}
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
           (set +o pipefail; yes | "$tools/sdkmanager" --install emulator "$image" > /dev/null)
-          echo no | "$tools/avdmanager" create avd -n e2e -k "$image" --device tv_720p
+          echo no | "$tools/avdmanager" create avd -n e2e -k "$image" --device "$device"
           config=$ANDROID_AVD_HOME/e2e.avd/config.ini
           sed -i '/^hw\.ramSize/d; /^hw\.cpu\.ncore/d' "$config"
           printf 'hw.ramSize=3072\nhw.cpu.ncore=4\n' >> "$config"
