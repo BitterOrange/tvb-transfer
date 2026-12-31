@@ -166,6 +166,9 @@ def setup():
     start_relay()
     log(f"booted in {boot()} s")
     time.sleep(60)  # First-boot work of the system.
+    # Step 3 of the deployment guide: no standby after hours without a key press.
+    log(f"attentive timeout was {sh('settings get secure attentive_timeout')}")
+    sh("settings put secure attentive_timeout -1")
     adb("install", "-r", f"{WORK}/app.apk", timeout=300)
     sh(f"am start -W -n {APP}/.MainActivity")
     provider = f"content://{APP}.provision"
