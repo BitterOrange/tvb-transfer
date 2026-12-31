@@ -1,6 +1,7 @@
 """Synthetic live HLS origin. It also acts as the relay's HTTP proxy.
 
 Usage: origin.py <directory with vNNN.ts, a1_NNN.ts and a2_NNN.ts>
+Offers a second resolution if the directory also has hNNN.ts.
 """
 import datetime
 import functools
@@ -17,18 +18,21 @@ SEGMENTS = 75  # The ten minutes of media repeat, with a discontinuity.
 SECONDS = 8
 EPOCH = 1700000000
 WINDOW = 12
-MEDIA = {"v": "v%03d.ts", "a1": "a1_%03d.ts", "a2": "a2_%03d.ts"}
+MEDIA = {"v": "v%03d.ts", "h": "h%03d.ts", "a1": "a1_%03d.ts", "a2": "a2_%03d.ts"}
 MASTER = """#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="A-440",LANGUAGE="yue",DEFAULT=YES,AUTOSELECT=YES,URI="a1.m3u8"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="B-880",LANGUAGE="cmn",DEFAULT=NO,AUTOSELECT=YES,URI="a2.m3u8"
 #EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=1280x720,CODECS="avc1.4d401e,mp4a.40.2",AUDIO="a"
 v.m3u8
 """
+HIGH = """#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,CODECS="avc1.4d4028,mp4a.40.2",AUDIO="a"
+h.m3u8
+"""
 
 
 def playlist(kind):
     # Like the real CDN, the audio window ends one segment before the video.
-    last = int((time.time() - EPOCH) // SECONDS) - (kind != "v")
+    last = int((time.time() - EPOCH) // SECONDS) - (kind not in "vh")
     first = last - WINDOW + 1
     lines = [
         "#EXTM3U",
@@ -64,7 +68,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         kind, extension = os.path.splitext(name)
         mime = "application/vnd.apple.mpegurl"
         if name == "master.m3u8":
-            body = MASTER.encode()
+            body = (MASTER + (HIGH if os.path.exists("h000.ts") else "")).encode()
         elif extension == ".m3u8" and kind in MEDIA:
             body = playlist(kind).encode()
         elif name == "key":

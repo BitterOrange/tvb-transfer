@@ -38,6 +38,7 @@ jobs:
         include:
           - { title: Home, suite: home }
           - { title: Recovery, suite: recovery }
+          - { title: Quality, suite: quality }
           - { title: Soak, suite: soak }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,15 +63,17 @@ jobs:
           export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
           mkdir -p "$ANDROID_AVD_HOME"
           image="system-images;android-34;google-tv;x86"
+          # The player never chooses more lines than the screen has.
+          device=${{ matrix.suite == 'quality' && 'tv_1080p' || 'tv_720p' }}
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
           (set +o pipefail; yes | "$tools/sdkmanager" --install emulator "$image" > /dev/null)
-          echo no | "$tools/avdmanager" create avd -n e2e -k "$image" --device tv_720p
+          echo no | "$tools/avdmanager" create avd -n e2e -k "$image" --device "$device"
           config=$ANDROID_AVD_HOME/e2e.avd/config.ini
           sed -i '/^hw\.ramSize/d; /^hw\.cpu\.ncore/d' "$config"
           printf 'hw.ramSize=3072\nhw.cpu.ncore=4\n' >> "$config"
           command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
       - name: Build the relay, the test media and the app
-        run: android/e2e/prepare.sh "$RUNNER_TEMP/e2e"
+        run: android/e2e/prepare.sh "$RUNNER_TEMP/e2e" "${{ matrix.suite }}"
       - name: Test
         env:
           SOAK_MINUTES: ${{ inputs.soak_minutes || 30 }}
