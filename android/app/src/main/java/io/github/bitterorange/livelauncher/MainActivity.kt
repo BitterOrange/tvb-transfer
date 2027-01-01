@@ -13,24 +13,30 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
-import io.github.bitterorange.livelauncher.player.Failure
 import io.github.bitterorange.livelauncher.player.PlaybackController
 import io.github.bitterorange.livelauncher.player.PlaybackStatus
 import io.github.bitterorange.livelauncher.recovery.CrashGuard
+import io.github.bitterorange.livelauncher.ui.BindingScreen
+import io.github.bitterorange.livelauncher.ui.Copy
+import io.github.bitterorange.livelauncher.ui.FailKind
 import io.github.bitterorange.livelauncher.ui.HiddenSequence
 import io.github.bitterorange.livelauncher.ui.MaintenancePanel
+import io.github.bitterorange.livelauncher.ui.Prompt
+import io.github.bitterorange.livelauncher.ui.PromptLayer
+import io.github.bitterorange.livelauncher.ui.PromptModel
 import io.github.bitterorange.livelauncher.ui.QualityFade
+import io.github.bitterorange.livelauncher.ui.Signal
+import io.github.bitterorange.livelauncher.ui.figure.HoldRingView
 import java.lang.ref.WeakReference
 
 /**
- * The home screen: video, one large message, and the hidden maintenance pages.
+ * The home screen: video, one large prompt above it, and the hidden maintenance pages.
  * Extras of incoming intents are ignored, since any app may start this activity.
  */
 @OptIn(UnstableApi::class)
@@ -39,10 +45,10 @@ class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val sequence = HiddenSequence(SystemClock::uptimeMillis)
 
-    private lateinit var message: View
-    private lateinit var messageTitle: TextView
-    private lateinit var messageDetail: TextView
-    private lateinit var binding: View
+    private val model = PromptModel()
+    private lateinit var promptLayer: PromptLayer
+    private lateinit var bindingScreen: BindingScreen
+    private lateinit var holdRing: HoldRingView
     private lateinit var maintenance: MaintenancePanel
     private var playerView: PlayerView? = null
     private var qualityFade: QualityFade? = null
@@ -52,11 +58,12 @@ class MainActivity : ComponentActivity() {
 
     private val playbackListener = PlaybackController.Listener(::showPlayback)
     private val openMaintenance = Runnable {
-        holdPending = false
+        cancelHold()
         handler.removeCallbacks(leaveSafeMode)
         maintenance.open()
         updateKeepScreenOn()
     }
+    private val reconsider = Runnable { show(model.tick(SystemClock.elapsedRealtime())) }
     private val idleClose = Runnable { closeMaintenance() }
     private val leaveSafeMode = Runnable { beginPlayback() }
     private val survived = Runnable { app.crashGuard.markFinished() }
@@ -76,11 +83,17 @@ class MainActivity : ComponentActivity() {
         newest = WeakReference(this)
 
         setContentView(R.layout.activity_main)
-        message = findViewById(R.id.message)
-        messageTitle = findViewById(R.id.message_title)
-        messageDetail = findViewById(R.id.message_detail)
-        binding = findViewById(R.id.binding)
-        maintenance = MaintenancePanel(this, findViewById(R.id.maintenance), findViewById(R.id.maintenance_content))
+        val copy = Copy(resources) { app.state.elderCopy }
+        promptLayer = PromptLayer(findViewById(R.id.root), copy, { app.state.loader }, app::animationsEnabled)
+        bindingScreen = BindingScreen(findViewById(R.id.binding), copy, app::animationsEnabled)
+        holdRing = findViewById(R.id.hold_ring)
+        holdRing.animationsEnabled = app::animationsEnabled
+        // The prompt shows the same mark below the start window, which therefore needs no animation.
+        splashScreen.setOnExitAnimationListener { view ->
+            view.remove()
+            promptLayer.handOff()
+        }
+        maintenance = MaintenancePanel(this, findViewById(R.id.maintenance), copy)
 
         // Always enabled: there is nothing behind the home screen.
         onBackPressedDispatcher.addCallback(
@@ -100,10 +113,10 @@ class MainActivity : ComponentActivity() {
         if (maintenance.isOpen) {
             // Time in standby counts, so a page left open does not greet the viewer.
             val left = maintenance.idleLimitMs - (SystemClock.elapsedRealtime() - lastMaintenanceUse)
-            if (left <= 0) maintenance.close() else handler.postDelayed(idleClose, left)
+            if (left <= 0) maintenance.close(animated = false) else handler.postDelayed(idleClose, left)
         }
         if (app.crashGuard.safeMode) {
-            showMessage(getString(R.string.status_safe_mode), getString(R.string.status_no_action))
+            present(Signal.SafeMode)
             if (!maintenance.isOpen) handler.postDelayed(leaveSafeMode, app.crashGuard.safeModeDelayMs)
         } else {
             beginPlayback()
@@ -125,12 +138,13 @@ class MainActivity : ComponentActivity() {
             // was started, so the count stays.
             if (it.stop(this)) app.crashGuard.markFinished()
         }
+        present(Signal.Blank)
     }
 
     override fun onDestroy() {
         // A recreated activity shares its task with this one, which it must not finish.
         if (newest?.get() === this) newest = null
-        maintenance.close()
+        maintenance.close(animated = false)
         super.onDestroy()
     }
 
@@ -165,6 +179,15 @@ class MainActivity : ComponentActivity() {
         updateKeepScreenOn()
     }
 
+    /** Back to the home screen of the television, for as long as that is another app. */
+    fun leave() {
+        closeMaintenance()
+        finishAndRemoveTask()
+    }
+
+    /** What is below the menu changes at once, before anybody sees it. */
+    fun onWordingChanged() = reconsider.run()
+
     /** Restarts the idle timer of the maintenance pages. */
     fun onMaintenanceActivity() {
         lastMaintenanceUse = SystemClock.elapsedRealtime()
@@ -180,7 +203,9 @@ class MainActivity : ComponentActivity() {
             onMaintenanceActivity()
             // The OK press that opened the page must not click its first button.
             if (event.downTime == ignoredDownTime) return true
-            return super.dispatchKeyEvent(event)
+            if (event.keyCode !in ARROW_KEYS) return super.dispatchKeyEvent(event)
+            if (event.action == KeyEvent.ACTION_DOWN) maintenance.onArrow(event.keyCode)
+            return true
         }
         if (event.action == KeyEvent.ACTION_UP || event.isCanceled) {
             cancelHold()
@@ -194,6 +219,7 @@ class MainActivity : ComponentActivity() {
                 holdPending = true
                 ignoredDownTime = event.downTime
                 handler.postDelayed(openMaintenance, HiddenSequence.HOLD_MS)
+                holdRing.start(event.downTime)
             }
         }
         // Everything else, including pause and unknown keys, has no effect.
@@ -207,6 +233,7 @@ class MainActivity : ComponentActivity() {
         if (!holdPending) return
         holdPending = false
         handler.removeCallbacks(openMaintenance)
+        holdRing.stop()
     }
 
     private fun beginPlayback() {
@@ -219,6 +246,7 @@ class MainActivity : ComponentActivity() {
             playerView = PlayerView(this).apply {
                 useController = false
                 isFocusable = false
+                setShutterBackgroundColor(getColor(R.color.bg))
                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                 setKeepContentOnPlayerReset(true)
             }.also(video::addView)
@@ -233,73 +261,39 @@ class MainActivity : ComponentActivity() {
         val current = controller ?: return
         playerView?.let { if (it.player !== current.player) it.player = current.player }
         qualityFade?.attach(current.player)
-        if (current.status != PlaybackStatus.NeedsSetup) binding.visibility = View.GONE
         when (val status = current.status) {
-            PlaybackStatus.Playing, PlaybackStatus.Idle -> message.visibility = View.GONE
-            PlaybackStatus.Connecting -> showMessage(getString(R.string.status_connecting), "")
-            PlaybackStatus.Buffering -> showMessage(getString(R.string.status_buffering), "")
-            PlaybackStatus.Starting ->
-                showMessage(getString(R.string.status_starting), getString(R.string.status_no_action))
-            PlaybackStatus.NeedsSetup -> showBinding()
-            PlaybackStatus.KeystoreSilent -> showKeystoreSilent()
-            is PlaybackStatus.Waiting -> showMessage(
-                getString(describe(status)),
-                // Do not tell the viewer to wait for something a person has to fix.
-                listOfNotNull(
-                    getString(R.string.status_retry_in, status.seconds),
-                    getString(R.string.status_no_action).takeUnless { needsPerson(status) },
-                ).joinToString("\n"),
-            )
+            PlaybackStatus.Idle -> present(Signal.Blank)
+            PlaybackStatus.Starting -> present(Signal.Starting)
+            PlaybackStatus.Connecting -> present(Signal.Opening(buffering = false))
+            PlaybackStatus.Buffering -> present(Signal.Opening(buffering = true))
+            PlaybackStatus.Playing -> present(Signal.Playing(current.stalledSince.takeIf { it != C.TIME_UNSET }))
+            PlaybackStatus.NeedsSetup -> askForBinding()
+            PlaybackStatus.KeystoreSilent -> present(Signal.KeyTrouble)
+            is PlaybackStatus.Waiting ->
+                present(Signal.Waiting(FailKind.of(status.failure, status.failingForMs), status.seconds))
         }
         updateKeepScreenOn()
     }
 
-    /** The message before it stays until the code can be read, so that no half of the screen is empty. */
-    private fun showBinding() = app.background.execute {
+    /** The prompt before it stays until the code can be read, so that no half of the screen is empty. */
+    private fun askForBinding() = app.background.execute {
         val card = app.bindingCard()
         runOnUiThread {
-            if (controller?.status != PlaybackStatus.NeedsSetup) return@runOnUiThread
-            if (card == null) {
-                binding.visibility = View.GONE
-                return@runOnUiThread showKeystoreSilent()
-            }
-            findViewById<TextView>(R.id.binding_code).text = card.checkCode
-            findViewById<ImageView>(R.id.binding_qr).apply {
-                setImageBitmap(card.code)
-                contentDescription = card.url
-            }
-            message.visibility = View.GONE
-            binding.visibility = View.VISIBLE
+            if (!started || controller?.status != PlaybackStatus.NeedsSetup) return@runOnUiThread
+            // Without a card the television may well be bound, so nobody must be asked to bind it.
+            if (card == null) return@runOnUiThread present(Signal.KeyTrouble)
+            bindingScreen.fill(card)
+            present(Signal.Binding)
         }
     }
 
-    /** The television may well be bound, so this must not ask anybody to bind it. */
-    private fun showKeystoreSilent() =
-        showMessage(getString(R.string.status_keystore), getString(R.string.status_keystore_help))
+    private fun present(signal: Signal) = show(model.present(signal, SystemClock.elapsedRealtime()))
 
-    private fun needsPerson(status: PlaybackStatus.Waiting): Boolean = when (status.failure) {
-        Failure.UNAUTHORIZED, Failure.TLS -> true
-        Failure.CLOCK -> status.failingForMs > CLOCK_PATIENCE_MS
-        else -> false
-    }
-
-    private fun describe(status: PlaybackStatus.Waiting): Int = when (status.failure) {
-        Failure.NETWORK -> R.string.failure_network
-        Failure.SERVER -> R.string.failure_server
-        Failure.UNAUTHORIZED -> R.string.failure_account
-        Failure.RATE_LIMITED -> R.string.failure_busy
-        Failure.CLOCK ->
-            if (needsPerson(status)) R.string.failure_clock_long else R.string.failure_clock
-        Failure.TLS -> R.string.failure_tls
-        Failure.STALE_ASSET, Failure.BEHIND_LIVE, Failure.STUCK, Failure.DECODER, Failure.OTHER ->
-            R.string.failure_stalled
-    }
-
-    private fun showMessage(title: String, detail: String) {
-        messageTitle.text = title
-        messageDetail.text = detail
-        messageDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
-        message.visibility = View.VISIBLE
+    private fun show(prompt: Prompt) {
+        promptLayer.show(prompt)
+        bindingScreen.show(prompt.binding, prompt.cut)
+        handler.removeCallbacks(reconsider)
+        prompt.nextAtMs?.let { handler.postDelayed(reconsider, it - SystemClock.elapsedRealtime()) }
     }
 
     /**
@@ -315,12 +309,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val CLOCK_PATIENCE_MS = 10 * 60_000L
         var newest: WeakReference<MainActivity>? = null
 
         /** Only a person can help, and there is nothing that the menu could interrupt. */
         val UNWATCHABLE = setOf(PlaybackStatus.NeedsSetup, PlaybackStatus.KeystoreSilent)
         val CONFIRM_KEYS = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)
+
+        val ARROW_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+        )
 
         /** Left to the system; BACK arrives through the back dispatcher. */
         val SYSTEM_KEYS = setOf(

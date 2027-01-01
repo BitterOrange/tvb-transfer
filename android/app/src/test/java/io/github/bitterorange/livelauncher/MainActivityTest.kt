@@ -24,6 +24,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import io.github.bitterorange.livelauncher.config.ProvisionProvider
 import io.github.bitterorange.livelauncher.player.PlaybackStatus
+import io.github.bitterorange.livelauncher.ui.figure.LoaderView
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +49,8 @@ class MainActivityTest {
     private fun MainActivity.title() = findViewById<TextView>(R.id.message_title).text.toString()
     private fun MainActivity.menu() =
         findViewById<LinearLayout>(R.id.maintenance_content).children.filterIsInstance<Button>().toList()
+    private fun MainActivity.words() =
+        findViewById<ViewGroup>(R.id.maintenance_text).texts().joinToString("\n") { it.text }
     private fun idle(seconds: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
 
     private fun MainActivity.key(keyCode: Int, action: Int, downTime: Long = SystemClock.uptimeMillis()) =
@@ -92,13 +95,29 @@ class MainActivityTest {
         val flags = activity.window.attributes.flags
         assertEquals(0, flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val texts = (code.parent as ViewGroup).children.toList()
+        val drawable = picture.drawable as BitmapDrawable
+        assertFalse("nothing between black and white", drawable.paint.isFilterBitmap)
+        assertEquals(picture.width, drawable.bitmap.width)
+        assertEquals(Rect(96, 260, 656, 820), Rect().also(picture::getGlobalVisibleRect))
+        assertTrue(Regex("""\d{3} \d{3}""").matches(code.text))
+        val texts = binding.texts()
         val places = (listOf<View>(picture) + texts).map { view -> Rect().also { assertTrue(view.getGlobalVisibleRect(it)) } }
         for ((i, a) in places.withIndex()) {
             assertTrue("inside the picture: $a", Rect(48, 27, 1872, 1053).contains(a))
             for (b in places.drop(i + 1)) assertFalse("$a overlaps $b", Rect.intersects(a, b))
         }
-        for (text in texts) assertFalse((text as TextView).layout.height > text.height)
+        assertEquals("title, label, code, help", 4, texts.size)
+        for (text in texts) {
+            assertFalse(text.layout.height > text.height)
+            assertEquals("no line is broken", text.text.lines().size, text.lineCount)
+        }
+        val dot = Rect().also(activity.findViewById<View>(R.id.binding_dot)::getGlobalVisibleRect)
+        assertEquals("below the last line of the title", places[1].left, dot.left)
+        assertTrue(dot.top > places[1].top + texts[0].layout.getLineBaseline(1) + 8 && dot.bottom + 12 < places[3].top)
+    }
+
+    private fun ViewGroup.texts(): List<TextView> = children.toList().flatMap {
+        (it as? ViewGroup)?.texts() ?: listOfNotNull(it as? TextView)
     }
 
     /** Reads the code as a phone would, from the picture on the screen. */
@@ -114,18 +133,63 @@ class MainActivityTest {
     }
 
     @Test
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theBindingScreenFollowsTheChosenWording() {
+        app.state.elderCopy = true
+        RuntimeEnvironment.setFontScale(1.3f)
+        checkBindingScreen()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle(0)
+        assertEquals(
+            app.getString(R.string.binding_title_elder),
+            activity.findViewById<TextView>(R.id.binding_title).text.toString(),
+        )
+    }
+
+    @Test
+    fun aTelevisionThatWasJustBoundSaysSo() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle(0)
+        assertTrue(activity.findViewById<View>(R.id.binding).isShown)
+        app.answer = 200
+        app.body = """{"nonce":"x","token":"y","renew_after":1800,"expires_in":3600}"""
+        idle(15)
+        assertFalse(activity.findViewById<View>(R.id.binding).isShown)
+        assertEquals(app.getString(R.string.status_bound), activity.title())
+    }
+
+    @Test
+    fun leavingStopsEverythingThatMoves() {
+        app.animated = true
+        app.state.bound = true
+        app.answer = 200
+        app.body = """{"nonce":"x"}"""
+        app.pairs.error = java.security.UnrecoverableKeyException("busy") // So that it goes on starting.
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val loader = activity.findViewById<LoaderView>(R.id.prompt_loader)
+        idle(3)
+        assertTrue(loader.isShown && loader.isRunning)
+        controller.pause().stop()
+        assertFalse(activity.findViewById<View>(R.id.message).isShown)
+        assertFalse(loader.isRunning)
+        assertEquals("no old picture may greet the viewer", 1f, activity.findViewById<View>(R.id.prompt_scrim).alpha)
+        controller.restart().start().resume()
+        idle(3)
+        assertTrue(loader.isShown && loader.isRunning)
+    }
+
+    @Test
     fun theBindingPageTellsHowThisTelevisionPlays() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         activity.openHidden()
         fun page(): String {
             activity.menu().single { it.text == app.getString(R.string.maintenance_binding) }.performClick()
             idle(0)
-            val content = activity.findViewById<LinearLayout>(R.id.maintenance_content)
-            val row = content.children.filterIsInstance<LinearLayout>().singleOrNull()
-            row?.let { assertEquals(app.bindingCard()!!.url, read(it.getChildAt(0) as ImageView)) }
-            val text = (row?.getChildAt(1) ?: content.getChildAt(1)) as TextView
-            activity.onBackPressedDispatcher.onBackPressed()
-            return text.text.toString()
+            val picture = activity.findViewById<LinearLayout>(R.id.maintenance_content).getChildAt(1)
+            assertEquals(app.bindingCard()!!.url, read(picture as ImageView))
+            return activity.words().also { activity.onBackPressedDispatcher.onBackPressed() }
         }
         val code = app.bindingCard()!!.checkCode
         assertTrue(page().run { contains("未绑定") && contains(code) && contains(app.origin.host) })
@@ -187,22 +251,25 @@ class MainActivityTest {
         activity.menu().single { it.text == app.getString(R.string.maintenance_binding) }.performClick()
         idle(0)
         val content = activity.findViewById<LinearLayout>(R.id.maintenance_content)
-        fun text() = ((content.getChildAt(1) as? ViewGroup)?.getChildAt(1) ?: content.getChildAt(1)).let { (it as TextView).text }
-        assertFalse("nobody knows", text().contains("绑定"))
+        val words = activity.findViewById<LinearLayout>(R.id.maintenance_text)
+        fun shown() = listOf(content.getChildAt(1)) + words.children
+        assertFalse("nobody knows", activity.words().contains("绑定"))
+        assertFalse("the place of the code is empty", shown().first() is ImageView)
         app.pairs.error = null
         idle(4)
-        assertTrue(text().contains("未绑定"))
-        val before = content.getChildAt(1)
+        assertTrue(activity.words().contains("未绑定"))
+        assertTrue(shown().first() is ImageView)
+        val before = shown()
         idle(10)
-        assertSame("nothing new, nothing drawn", before, content.getChildAt(1))
+        assertEquals("nothing new, nothing drawn", before, shown())
         controller.pause()
         app.state.bound = true
         idle(10)
-        assertSame("not in the background", before, content.getChildAt(1))
+        assertEquals("not in the background", before, shown())
         controller.resume()
         idle(4)
-        assertTrue(text().contains("状态：已绑定"))
-        assertEquals("title, state and one button", 3, content.childCount)
+        assertTrue(activity.words().contains("状态：已绑定"))
+        assertEquals("title, code and one button", 3, content.childCount)
         assertTrue(activity.menu().single().isFocused)
         activity.onBackPressedDispatcher.onBackPressed()
         val menu = content.children.toList()
@@ -216,8 +283,8 @@ class MainActivityTest {
         idle(0)
         activity.openHidden()
         activity.menu().single { it.text == app.getString(R.string.maintenance_diagnostics) }.performClick()
-        val text = activity.findViewById<LinearLayout>(R.id.maintenance_content).children
-            .filterIsInstance<TextView>().joinToString("\n") { it.text }
+        val text = activity.words()
+        assertTrue(text.contains("未完成启动次数"))
         assertFalse(text.contains(app.origin.host))
         assertFalse(text.contains(app.deviceKey.identity().id))
         assertFalse(text.contains(app.deviceKey.identity().checkCode))

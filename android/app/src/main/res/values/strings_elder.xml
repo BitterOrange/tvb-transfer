@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plainer wording for elders, chosen in the menu. Only sentences that differ; see Copy.kt. -->
+<resources>
+    <string name="status_keystore_elder">正在恢复，请稍等…</string>
+    <string name="status_retry_in_elder">%1$d 秒后再连一次</string>
+    <string name="status_retry_in_minutes_elder">大约 %1$d 分钟后再连一次</string>
+    <string name="status_bound_elder">设置好了，马上开始播放</string>
+
+    <string name="failure_server_elder">节目信号暂时断了</string>
+    <string name="failure_busy_elder">线路有点忙，请稍等</string>
+    <string name="failure_clock_elder">正在对时间，请稍等</string>
+    <string name="failure_clock_long_elder">电视的时间不对\n请联系家人</string>
+    <string name="failure_account_elder">这台电视需要重新设置\n请联系家人</string>
+    <string name="failure_tls_elder">连接设置有问题\n请联系家人</string>
+
+    <string name="binding_title_elder">电视还没设置好\n请联系家人</string>
+</resources>

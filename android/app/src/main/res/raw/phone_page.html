@@ -2,34 +2,66 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>直播桌面设置</title>
 <style>
-body { font: 18px/1.6 system-ui, sans-serif; max-width: 34em; margin: 0 auto; padding: 16px; background: #101418; color: #eee; }
-h1 { font-size: 24px; } h2 { font-size: 20px; margin-top: 32px; }
-button { font: inherit; width: 100%; padding: 14px; margin: 8px 0; border: 0; border-radius: 10px; background: #2f7df6; color: #fff; }
-button.quiet { background: #333b45; } button:disabled { opacity: .5; }
-input { font: 32px/1.4 monospace; letter-spacing: 8px; width: 100%; box-sizing: border-box; padding: 8px; text-align: center; border-radius: 10px; border: 1px solid #666; background: #1b2128; color: #fff; }
-textarea { font: 14px/1.4 monospace; width: 100%; height: 7em; box-sizing: border-box; background: #1b2128; color: #ddd; border: 1px solid #444; border-radius: 10px; padding: 8px; }
-#state { padding: 12px; border-radius: 10px; background: #1f2a36; white-space: pre-line; }
-[hidden] { display: none; }
+html{background:#faf9f5}
+body{margin:0}
+.p{--bg:#faf9f5;--ink:#141413;--soft:#5e5d59;--line:#b0aea5;--field:#fff;--hot:#d97757;--ok:#788c5d;box-sizing:border-box;max-width:30rem;margin:0 auto;padding:1.5rem 1.25rem 2rem;font:1.0625rem/1.6 system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+.mark{display:block}
+h1{margin:.5rem 0 1rem;font-size:1.625rem;font-weight:400;line-height:1.3}
+p,form{margin:0 0 1rem}
+label{display:block;margin:1rem 0 .25rem}
+input{box-sizing:border-box;width:100%;padding:.625rem .75rem;font:1.375rem/1.4 ui-monospace,monospace;color:var(--ink);background:var(--field);border:2px solid var(--line);border-radius:.5rem}
+input::placeholder{color:var(--line)}
+button{width:100%;margin-top:1rem;padding:.875rem;font:inherit;font-size:1.125rem;color:var(--bg);background:var(--ink);border:2px solid var(--ink);border-radius:.5rem}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.msg{display:flex;gap:.75rem;padding:.875rem 1rem;border:2px solid var(--line);border-radius:.5rem;white-space:pre-line}
+.msg svg,.spin{flex:none;width:1.5rem;height:1.5rem;margin-top:.1rem}
+.err{border-color:var(--hot)}
+.done{border-color:var(--ok);background:var(--ok);color:#141413}
+.note{margin-top:2.5rem;padding-top:1rem;border-top:1px solid var(--line);font-size:.9375rem;color:var(--soft)}
+.id{font-family:ui-monospace,monospace;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all;color:var(--ink)}
+h2{margin:2.5rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line);font-size:1.125rem;font-weight:400}
+ol{margin:0 0 1rem;padding-left:1.4rem}
+textarea{box-sizing:border-box;width:100%;height:6.5em;padding:.625rem .75rem;font:.875rem/1.4 ui-monospace,monospace;color:var(--ink);background:var(--field);border:2px solid var(--line);border-radius:.5rem}
+button.quiet{color:var(--ink);background:none;border-color:var(--line)}
+button:disabled,input:disabled{opacity:.45}
+.msg i,.msg svg{display:none}
+.busy .spin,.done .ok,.risk .rest,.fail .rest,#lost svg{display:block}
+.spin{box-sizing:border-box;border:3px solid var(--line);border-top-color:var(--ink);border-radius:50%;animation:turn 3.2s linear infinite}
+.risk,.fail{border-color:var(--hot)}
+#code{font-size:2rem;letter-spacing:.25em;text-align:center}
+@keyframes turn{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+[hidden]{display:none}
+@media (prefers-color-scheme:dark){html{background:#141413}.p{--bg:#141413;--ink:#faf9f5;--soft:#b0aea5;--line:#5e5d59;--field:#1f1e1d}}
 </style>
+<div class="p">
+<svg class="mark" viewBox="0 0 96 80" width="48" height="40" aria-hidden="true"><path d="M48 20a10 10 0 1 1 0 20a10 10 0 1 1 0-20" fill="#d97757"/><path d="M12 64c9-7 15-7 24 0s15 7 24 0s15-7 24 0" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>
 <h1>把直播桌面设为默认桌面</h1>
-<p id="state">正在连接电视…</p>
+<p id="state" class="msg busy" role="status"><i class="spin"></i><svg class="ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="rest" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14a6 6 0 0 1 12 0z" fill="currentColor"/><path d="M3 18h18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="text">正在连接电视…</span></p>
+<p id="lost" class="msg err" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14a6 6 0 0 1 12 0z" fill="currentColor"/><path d="M3 18h18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>与电视的连接断开了。如果电视已回到直播画面，可以关闭本页；否则请在电视上重新打开“设为默认桌面”并重新扫码。</span></p>
 <section id="pair" hidden>
-  <ol>
-    <li>在电视的“开发者选项”中打开“无线调试”。</li>
-    <li>进入“无线调试”，选择“使用配对码配对设备”。</li>
-    <li>电视上的窗口不要关，把 6 位配对码填在这里。</li>
-  </ol>
-  <form id="form">
-    <input id="code" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="配对码" required>
-    <button>配对</button>
-  </form>
+<ol>
+<li>在电视的“开发者选项”中打开“无线调试”。</li>
+<li>进入“无线调试”，选择“使用配对码配对设备”。</li>
+<li>电视上的窗口不要关，把 6 位配对码填在这里。</li>
+</ol>
+<form id="form">
+<input id="code" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="配对码" required>
+<button>配对</button>
+</form>
 </section>
 <section id="choose" hidden>
-  <button id="disable">停用原来的桌面，改用直播桌面</button>
-  <button id="risk" hidden>我知道可能要重新连接 Wi-Fi，继续</button>
-  <button id="restore" class="quiet">恢复原来的桌面</button>
+<button id="disable">停用原来的桌面，改用直播桌面</button>
+<button id="risk" hidden>我知道可能要重新连接 Wi-Fi，继续</button>
+<button id="restore" class="quiet">恢复原来的桌面</button>
+<div id="sure" hidden>
+<p id="q"></p>
+<button id="yes">确定</button>
+<button id="no" class="quiet">取消</button>
+</div>
 </section>
 <h2>有电脑也可以用命令</h2>
 <p>电脑先用 adb 连上电视。停用：</p>
@@ -38,40 +70,59 @@ textarea { font: 14px/1.4 monospace; width: 100%; height: 7em; box-sizing: borde
 <p>恢复：</p>
 <textarea readonly id="c2">{{RESTORE}}</textarea>
 <button class="quiet" data-copy="c2">复制恢复命令</button>
+</div>
 <script>
-const $ = id => document.getElementById(id);
-let busy = false;
-function show(s) {
-  $('state').textContent = s.text;
-  $('pair').hidden = s.step !== 'pair';
-  $('choose').hidden = s.step !== 'choose';
-  $('risk').hidden = !s.risk;
-  for (const b of document.querySelectorAll('section button')) b.disabled = s.busy;
+const $=id=>document.getElementById(id);
+const ASK={disable:'确定停用原来的桌面吗？之后按 Home 键会进入直播桌面。',restore:'确定恢复原来的桌面吗？'};
+let busy=false,turn=0,ask=null,last=null,done=false;
+function lock(on){for(const b of document.querySelectorAll('section button,section input'))b.disabled=on;}
+function show(s){
+  last=s;done=s.step==='done';
+  if(s.busy||s.step!=='choose')ask=null;
+  $('text').textContent=s.text;
+  $('state').className='msg'+(s.busy?' busy':done?' done':s.risk?' risk':s.kind==='fail'?' fail':'');
+  $('pair').hidden=s.step!=='pair';
+  $('choose').hidden=s.step!=='choose';
+  $('sure').hidden=!ask;
+  $('q').textContent=ask?ASK[ask]:'';
+  $('disable').hidden=$('restore').hidden=!!ask;
+  $('risk').hidden=!s.risk||!!ask;
+  lock(!!s.busy);
 }
-async function ask(path, fields) {
-  const options = fields ? {method: 'POST', body: new URLSearchParams(fields)} : {};
-  const reply = await fetch(path, options);
-  if (!reply.ok) throw 0;
-  show(await reply.json());
+function lost(){$('lost').hidden=false;$('state').className='msg';}
+async function call(path,fields){
+  const r=await fetch(path,fields?{method:'POST',body:new URLSearchParams(fields)}:{});
+  if(!r.ok)throw 0;
+  const s=await r.json();
+  $('lost').hidden=true;
+  return s;
 }
-async function poll() {
-  try { if (!busy) await ask('status'); }
-  catch { $('state').textContent = '与电视的连接断开了。如果电视已回到直播画面，可以关闭本页；否则请在电视上重新打开“设为默认桌面”并重新扫码。'; }
-  setTimeout(poll, 1500);
+async function poll(){
+  if(done)return;
+  if(!busy){
+    const t=turn;
+    try{const s=await call('status');if(t===turn)show(s);}
+    catch(e){if(t===turn)lost();}
+  }
+  setTimeout(poll,1500);
 }
-async function act(path, fields) {
-  busy = true;
-  try { await ask(path, fields); } catch {} finally { busy = false; }
+async function act(path,fields){
+  busy=true;turn++;lock(true);
+  try{show(await call(path,fields));}
+  catch(e){if(last)show(last);lost();}
+  busy=false;
 }
-$('form').onsubmit = e => { e.preventDefault(); act('pair', {code: $('code').value}); $('code').value = ''; };
-$('disable').onclick = () => confirm('确定停用原来的桌面吗？之后按 Home 键会进入直播桌面。') && act('disable', {});
-$('risk').onclick = () => act('disable', {risk: '1'});
-$('restore').onclick = () => confirm('确定恢复原来的桌面吗？') && act('restore', {});
-for (const b of document.querySelectorAll('[data-copy]')) b.onclick = () => {
-  const t = $(b.dataset.copy); t.focus(); t.select(); t.setSelectionRange(0, t.value.length);
-  const text = b.textContent;
-  b.textContent = document.execCommand('copy') ? '已复制' : '请长按上面的文字复制';
-  setTimeout(() => { b.textContent = text; }, 2000);
+function sure(kind){ask=kind;show(last);}
+$('form').onsubmit=e=>{e.preventDefault();act('pair',{code:$('code').value});$('code').value='';};
+$('disable').onclick=()=>sure('disable');
+$('restore').onclick=()=>sure('restore');
+$('yes').onclick=()=>{const k=ask;if(!k)return;ask=null;act(k,{});};
+$('no').onclick=()=>{ask=null;show(last);};
+$('risk').onclick=()=>act('disable',{risk:'1'});
+for(const b of document.querySelectorAll('[data-copy]'))b.onclick=()=>{
+  const t=$(b.dataset.copy),old=b.textContent;t.focus();t.select();t.setSelectionRange(0,t.value.length);
+  b.textContent=document.execCommand('copy')?'已复制':'请长按上面的文字复制';
+  setTimeout(()=>{b.textContent=old;},2000);
 };
 poll();
 </script>

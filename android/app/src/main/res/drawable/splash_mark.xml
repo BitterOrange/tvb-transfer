@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- figure_mark in the middle of the canvas of the system's start window. Change both together. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="288" android:viewportHeight="288">
+    <path android:fillColor="#FFD97757" android:pathData="M144 116a10 10 0 1 1 0 20a10 10 0 1 1 0-20" />
+    <path android:strokeColor="#FFFAF9F5" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M108 160c9-7 15-7 24 0s15 7 24 0s15-7 24 0" />
+</vector>

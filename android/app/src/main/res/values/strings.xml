@@ -11,6 +11,7 @@
     <string name="status_keystore_help">一直这样时，请联系家人\n（设置的人：按确认键打开菜单）</string>
     <string name="status_no_action">不用操作，会自动恢复</string>
     <string name="status_retry_in">%1$d 秒后自动重试</string>
+    <string name="status_bound">绑定好了，马上开始播放</string>
 
     <string name="failure_network">网络断开了，正在重新连接</string>
     <string name="failure_server">服务器暂时没有信号</string>
@@ -37,7 +38,9 @@
     <string name="maintenance_binding">绑定电视</string>
     <string name="maintenance_home">设为默认桌面</string>
     <string name="maintenance_audio">音轨</string>
+    <string name="maintenance_display">显示</string>
     <string name="maintenance_diagnostics">诊断信息</string>
+    <string name="maintenance_leave">退出直播桌面</string>
     <string name="back">返回</string>
     <string name="settings_unavailable">这台设备没有打开系统设置的入口</string>
 
@@ -70,4 +73,11 @@
     <string name="audio_track">音轨 %1$d</string>
     <string name="audio_none">开始播放后才能选择音轨</string>
     <string name="audio_selected">✓ %1$s</string>
+
+    <string name="display_loader_orbit">加载动画：月行</string>
+    <string name="display_loader_tide">加载动画：潮线</string>
+    <string name="display_loader_phase">加载动画：盈亏</string>
+    <string name="display_loader_random">加载动画：每次随机</string>
+    <string name="display_copy_default">文字：默认版</string>
+    <string name="display_copy_elder">文字：长者版</string>
 </resources>

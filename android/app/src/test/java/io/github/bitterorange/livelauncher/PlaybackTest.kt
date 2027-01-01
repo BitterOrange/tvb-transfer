@@ -360,6 +360,98 @@ class PlaybackTest {
         waitUntil("recovery", stepMs = 200) { controller.status == PlaybackStatus.Playing }
     }
 
+    @Test
+    fun aStallIsReportedBeforeTheStatusChanges() {
+        moving = true
+        controller.start(owner)
+        waitUntil("playback") { controller.status == PlaybackStatus.Playing }
+        assertEquals(C.TIME_UNSET, controller.stalledSince)
+        val shown = ArrayList<Pair<PlaybackStatus, Boolean>>()
+        controller.addListener { shown += controller.status to (controller.stalledSince != C.TIME_UNSET) }
+        override = {
+            if (it.path!!.startsWith("/hls/asset")) MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE) else null
+        }
+        waitUntil("the stall", stepMs = 200) { controller.stalledSince != C.TIME_UNSET }
+        assertEquals(PlaybackStatus.Playing to true, shown.last())
+        val since = controller.stalledSince
+        assertTrue(SystemClock.elapsedRealtime() - since <= 200)
+        waitUntil("the status", stepMs = 200) { controller.status != PlaybackStatus.Playing }
+        assertEquals(PlaybackStatus.Buffering, controller.status)
+        assertTrue(SystemClock.elapsedRealtime() - since in 2_000..6_000)
+        assertEquals("only while the status says that it plays", C.TIME_UNSET, controller.stalledSince)
+        waitUntil("the failure", stepMs = 500) { controller.status is PlaybackStatus.Waiting }
+        assertEquals(C.TIME_UNSET, controller.stalledSince)
+        override = { null }
+        waitUntil("recovery", stepMs = 200) { controller.status == PlaybackStatus.Playing }
+        assertEquals(C.TIME_UNSET, controller.stalledSince)
+        assertTrue(shown.none { (status, stalled) -> stalled && status != PlaybackStatus.Playing })
+    }
+
+    @Test
+    fun aStallEndsWithThePictureOrWithStandby() {
+        moving = true
+        controller.start(owner)
+        waitUntil("playback") { controller.status == PlaybackStatus.Playing }
+        fun stall() {
+            controller.player!!.seekTo(0) // What has been played is no longer loaded.
+            waitUntil("the stall", stepMs = 1) { controller.stalledSince != C.TIME_UNSET }
+            assertEquals(PlaybackStatus.Playing, controller.status)
+        }
+        stall()
+        waitUntil("the picture", stepMs = 1) { controller.stalledSince == C.TIME_UNSET }
+        assertEquals(PlaybackStatus.Playing, controller.status)
+        stall()
+        controller.stop(owner)
+        assertEquals(C.TIME_UNSET, controller.stalledSince)
+    }
+
+    /** Otherwise the loader would vanish and come back. */
+    @Test
+    fun aStallGoesOnThroughAnImmediateRestartOfTheStream() {
+        moving = true
+        controller.start(owner)
+        waitUntil("playback") { controller.status == PlaybackStatus.Playing }
+        override = {
+            if (it.path!!.startsWith("/hls/asset") && masterRequests() == 1) MockResponse().setResponseCode(403) else null
+        }
+        controller.player!!.seekTo(0) // What has been played is no longer loaded.
+        waitUntil("the stall", stepMs = 1) { controller.stalledSince != C.TIME_UNSET }
+        val since = controller.stalledSince
+        var ended = false
+        controller.addListener { ended = ended || controller.stalledSince != since }
+        waitUntil("the fresh master", stepMs = 1) { masterRequests() == 2 }
+        assertFalse(ended)
+        assertEquals(PlaybackStatus.Playing, controller.status)
+        waitUntil("the picture", stepMs = 1) { controller.stalledSince == C.TIME_UNSET }
+    }
+
+    /** The screen says "bound" when the stream is opened after the binding screen. */
+    private fun watchTheEndOfBinding() {
+        var last = controller.status
+        controller.addListener {
+            val status = controller.status
+            if (last == PlaybackStatus.NeedsSetup && status != last && status != PlaybackStatus.Playing) {
+                assertTrue("$status", status == PlaybackStatus.Connecting || status == PlaybackStatus.Buffering)
+                assertTrue("only a binding leads from the binding screen to $status", bound)
+                openedAfterBinding++
+            }
+            last = status
+        }
+    }
+    private var openedAfterBinding = 0
+
+    @Test
+    fun onlyABindingOpensTheStreamFromTheBindingScreen() {
+        val login = revokedWithARefusedPassword()
+        watchTheEndOfBinding()
+        val until = SystemClock.elapsedRealtime() + 200_000
+        waitUntil("some tries of the old password", stepMs = 500) { SystemClock.elapsedRealtime() >= until }
+        assertEquals(0, openedAfterBinding)
+        login.bound += id
+        waitUntil("playback", stepMs = 200) { controller.status == PlaybackStatus.Playing }
+        assertEquals(1, openedAfterBinding)
+    }
+
     // The device login. [id] is bound where a test says so.
 
     private val id by lazy { DeviceKey(pairs).identity().id }

@@ -2,5 +2,10 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFD54F" android:pathData="M42,34 L42,74 L76,54 Z" />
+    <!-- Keeps the ends of the tide inside the circle that no mask cuts. -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.9" android:scaleY="0.9">
+        <path android:fillColor="#FFD97757" android:pathData="M54 33a9 9 0 1 1 0 18a9 9 0 1 1 0-18" />
+        <path android:strokeColor="#FFFAF9F5" android:strokeWidth="5" android:strokeLineCap="round"
+            android:pathData="M24 68c7.5-6 12.5-6 20 0s12.5 6 20 0s12.5-6 20 0" />
+    </group>
 </vector>

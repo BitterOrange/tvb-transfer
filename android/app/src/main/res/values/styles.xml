@@ -1,28 +1,85 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.LiveLauncher" parent="android:Theme.DeviceDefault.NoActionBar.Fullscreen">
-        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowBackground">@color/bg</item>
         <item name="android:windowDisablePreview">false</item>
+        <!-- No icon background: only then is the icon drawn at 288 dp, where the mark keeps its size. -->
+        <item name="android:windowSplashScreenBackground">@color/bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_mark</item>
+        <!-- Otherwise a start by the system, at boot or after a crash, may show the colour only. -->
+        <item name="android:windowSplashScreenBehavior">icon_preferred</item>
     </style>
 
-    <style name="Maintenance" />
-    <style name="Maintenance.Title">
+    <!-- Lines of 1.45 em. The paddings complete the first and the last one, with the characters in the middle. -->
+    <style name="Words">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textLocale">zh-CN</item>
+        <item name="android:includeFontPadding">false</item>
+        <!-- Otherwise Chinese characters make their lines higher than the line height. -->
+        <item name="android:fallbackLineSpacing">false</item>
+        <item name="android:hyphenationFrequency">none</item>
+    </style>
+    <style name="Words.Title">
+        <item name="android:textSize">54sp</item>
+        <item name="android:lineHeight">78.3sp</item>
+        <item name="android:paddingTop">11sp</item>
+        <item name="android:paddingBottom">4sp</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:maxLines">2</item>
+    </style>
+    <style name="Words.Prompt" parent="Words.Title">
+        <item name="android:gravity">center_horizontal</item>
+        <item name="android:breakStrategy">balanced</item>
+    </style>
+    <style name="Words.Detail">
         <item name="android:textSize">34sp</item>
-        <item name="android:textColor">@android:color/white</item>
-        <item name="android:paddingBottom">20dp</item>
+        <item name="android:lineHeight">49.3sp</item>
+        <item name="android:paddingTop">6.9sp</item>
+        <item name="android:paddingBottom">2.5sp</item>
+        <item name="android:textColor">@color/ink2</item>
+        <item name="android:gravity">center_horizontal</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:fontFeatureSettings">tnum</item>
     </style>
-    <style name="Maintenance.Button">
-        <item name="android:minHeight">56dp</item>
-        <item name="android:background">@drawable/button</item>
-        <item name="android:textColor">@color/button_text</item>
+    <style name="Words.Code">
+        <item name="android:textSize">48sp</item>
+        <item name="android:lineHeight">69.6sp</item>
+        <item name="android:paddingTop">9.8sp</item>
+        <item name="android:paddingBottom">3.6sp</item>
+        <item name="android:textColor">@color/ink2</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:letterSpacing">0.04</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+    <style name="Words.Small">
+        <item name="android:textSize">22sp</item>
+        <item name="android:lineHeight">31.9sp</item>
+        <item name="android:paddingTop">4.5sp</item>
+        <item name="android:paddingBottom">1.6sp</item>
+        <item name="android:textColor">@color/ink3</item>
+    </style>
+
+    <!-- The maintenance menu. -->
+    <style name="Words.Heading">
+        <item name="android:textSize">34sp</item>
+        <item name="android:lineHeight">49.3sp</item>
+        <item name="android:paddingTop">6.9sp</item>
+        <item name="android:paddingBottom">2.5sp</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:maxLines">1</item>
+    </style>
+    <style name="Words.Body" parent="Words.Small">
+        <item name="android:textColor">@color/ink2</item>
+    </style>
+    <style name="Words.Address" parent="Words.Small">
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+    <!-- Its paddings are in MenuButton. -->
+    <style name="Words.Button">
         <item name="android:textSize">24sp</item>
+        <item name="android:lineHeight">33.6sp</item>
         <item name="android:gravity">center_vertical|start</item>
-        <item name="android:paddingHorizontal">24dp</item>
-        <item name="android:textAllCaps">false</item>
-        <item name="android:stateListAnimator">@null</item>
-    </style>
-    <style name="Maintenance.Label">
-        <item name="android:textSize">20sp</item>
-        <item name="android:textColor">#CCFFFFFF</item>
     </style>
 </resources>

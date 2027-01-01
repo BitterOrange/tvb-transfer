@@ -22,11 +22,14 @@ import org.json.JSONObject
  */
 internal class HomeSetup(
     private val context: Context,
-    private val address: InetAddress,
+    private val findAddress: () -> InetAddress?,
     private val isConfigured: () -> Boolean,
     private val onEnd: () -> Unit,
 ) {
     private enum class Step { PAIR, CHOOSE, DONE }
+
+    /** How the phone frames the sentence. */
+    private enum class Kind { INFO, OK, FAIL }
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -36,11 +39,13 @@ internal class HomeSetup(
     private var step = Step.PAIR
     private var busy = false
     private var risk = false
+    private var kind = Kind.INFO
     private var text: String? = null
     private var ended = false
 
     private var key: AdbKey? = null
     private var connection: AdbConnection? = null
+    private val address = findAddress() ?: throw IOException("no home network")
     private val page: PhonePage
     private val ports: AdbPorts
 
@@ -53,11 +58,14 @@ internal class HomeSetup(
     /** The last answer, if there was one, for the page that follows this one. */
     val result: String? @Synchronized get() = text
 
+    /** True while an action of the phone is running. */
+    val isBusy: Boolean @Synchronized get() = busy
+
     /** False once the television has moved to another address, where no phone finds this page. */
     val isReachable: Boolean
-        @Synchronized get() = busy || address == homeAddress(context)
+        @Synchronized get() = busy || address == findAddress()
 
-    /** Throws an IOException if the address has just gone. */
+    /** Throws an IOException without a home network. */
     init {
         page = PhonePage(address, ::answer)
         ports = AdbPorts(context)
@@ -118,7 +126,8 @@ internal class HomeSetup(
 
     @Synchronized
     private fun status(): String =
-        JSONObject().put("step", step.name.lowercase()).put("busy", busy).put("risk", risk).put("text", message).toString()
+        JSONObject().put("step", step.name.lowercase()).put("busy", busy).put("risk", risk)
+            .put("kind", kind.name.lowercase()).put("text", message).toString()
 
     /** Only one action runs at a time, and only in the step that offers it. */
     @Synchronized
@@ -126,6 +135,7 @@ internal class HomeSetup(
         if (ended || busy || step != expected) return
         busy = true
         risk = false
+        kind = Kind.INFO
         text = context.getString(message)
         worker.execute {
             try {
@@ -134,20 +144,22 @@ internal class HomeSetup(
                 // Names only: messages may contain addresses.
                 drop()
                 val name = error.javaClass.simpleName
-                show(Step.PAIR, context.getString(if (expected == Step.PAIR) R.string.home_pair_failed else R.string.home_lost, name))
+                show(Step.PAIR, context.getString(if (expected == Step.PAIR) R.string.home_pair_failed else R.string.home_lost, name), Kind.FAIL)
             }
         }
     }
 
     @Synchronized
-    private fun show(next: Step, message: String?, atRisk: Boolean = false) {
+    private fun show(next: Step, message: String?, kind: Kind, atRisk: Boolean = false) {
         step = next
         text = message
+        this.kind = kind
         risk = atRisk
         busy = false
     }
 
-    private fun show(next: Step, message: Int, atRisk: Boolean = false) = show(next, context.getString(message), atRisk)
+    private fun show(next: Step, message: Int, kind: Kind, atRisk: Boolean = false) =
+        show(next, context.getString(message), kind, atRisk)
 
     private fun pair(code: String) {
         drop()
@@ -155,7 +167,7 @@ internal class HomeSetup(
         for (attempt in 1..FIND_ATTEMPTS) if (ports.pairing.isEmpty()) Thread.sleep(500)
         val candidates = ports.pairing
         // Without a fixed text the page tells when the window has been found.
-        if (candidates.isEmpty()) return show(Step.PAIR, null as String?)
+        if (candidates.isEmpty()) return show(Step.PAIR, null, Kind.INFO)
         val fresh = AdbKey()
         val failures = candidates.map { port ->
             try {
@@ -166,20 +178,17 @@ internal class HomeSetup(
             }
         }
         if (null !in failures) {
-            if (failures.any { it is WrongCodeException }) return show(Step.PAIR, R.string.home_wrong_code)
+            if (failures.any { it is WrongCodeException }) return show(Step.PAIR, R.string.home_wrong_code, Kind.FAIL)
             throw failures.first()!!
         }
         key = fresh
-        val open = connect() ?: return show(Step.PAIR, R.string.home_connect_failed)
+        val open = connect() ?: return show(Step.PAIR, R.string.home_connect_failed, Kind.FAIL)
         val switch = HomeSwitch(context.packageName, open::shell)
-        show(
-            Step.CHOOSE,
-            when {
-                switch.isHalfDone() -> R.string.home_half_done
-                switch.isStockDisabled() -> R.string.home_stock_disabled
-                else -> R.string.home_stock_enabled
-            },
-        )
+        when {
+            switch.isHalfDone() -> show(Step.CHOOSE, R.string.home_half_done, Kind.FAIL)
+            switch.isStockDisabled() -> show(Step.CHOOSE, R.string.home_stock_disabled, Kind.INFO)
+            else -> show(Step.CHOOSE, R.string.home_stock_enabled, Kind.INFO)
+        }
     }
 
     /** adbd announces its port again after it has learned a key, so try for a while. */
@@ -198,7 +207,7 @@ internal class HomeSetup(
     }
 
     private fun disable(acceptWifiRisk: Boolean) {
-        if (!isConfigured()) return show(Step.CHOOSE, R.string.home_not_configured)
+        if (!isConfigured()) return show(Step.CHOOSE, R.string.home_not_configured, Kind.FAIL)
         change(R.string.home_disabled) { it.disable(acceptWifiRisk) }
     }
 
@@ -217,7 +226,7 @@ internal class HomeSetup(
                 }
             })
             drop()
-            show(Step.DONE, success)
+            show(Step.DONE, success, Kind.OK)
         } catch (error: SwitchException) {
             show(
                 Step.CHOOSE,
@@ -228,6 +237,7 @@ internal class HomeSetup(
                     SwitchProblem.FAILED -> R.string.home_failed
                     SwitchProblem.FAILED_AND_STUCK -> R.string.home_stuck
                 },
+                Kind.FAIL,
                 atRisk = error.problem == SwitchProblem.WIFI_AT_RISK,
             )
         }

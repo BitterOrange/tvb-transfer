@@ -8,6 +8,7 @@ import io.github.bitterorange.livelauncher.device.KeyPairSource
 import io.github.bitterorange.livelauncher.network.AuthGate
 import io.github.bitterorange.livelauncher.recovery.CrashGuard
 import java.io.File
+import java.net.InetAddress
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -149,6 +150,14 @@ class TestApp : App() {
     var answer = 404
     var body = ""
 
+    /** Off, so that every change is complete at once. */
+    var animated = false
+
+    /** For the phone page. Null is no home network. */
+    var home: InetAddress? = null
+
+    override fun homeAddress() = home
+    override fun animationsEnabled() = animated
     override fun installCrashHandler() = Unit
     override fun createCipher(): SecretCipher = AesGcmCipher(keys)
     override fun createExecutor(): Executor = Executor(Runnable::run)
