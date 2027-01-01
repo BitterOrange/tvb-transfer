@@ -9,11 +9,14 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import io.github.bitterorange.livelauncher.player.StallWatch
 import io.github.bitterorange.livelauncher.player.keepSize
 import io.github.bitterorange.livelauncher.ui.QualityFade
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -44,6 +47,24 @@ class QualityTest {
         assertEquals(DecoderReuseEvaluation.REUSE_RESULT_NO, keepSize(evaluate(1280, 720)).result)
         val same = evaluate(1920, 1080)
         assertSame(same, keepSize(same))
+    }
+
+    @Test
+    fun onlyAnotherStallOfATooHighQualityStartsAnew() {
+        var time = 5_000L
+        val watch = StallWatch { time }
+        fun stall(playing: Int, network: Long) = watch.onStall(playing, 400_000, network)
+        assertFalse("may happen once", stall(4_500_000, 2_000_000))
+        time += 30_000
+        assertFalse("fast enough", stall(4_500_000, 9_000_000))
+        time += 30_000
+        assertFalse("already the lowest", stall(400_000, 100_000))
+        time += 100_000
+        assertFalse("long ago", stall(4_500_000, 2_000_000))
+        time += 40_000
+        assertTrue(stall(4_500_000, 2_000_000))
+        time += 10_000
+        assertFalse("counts from the start again", stall(4_500_000, 2_000_000))
     }
 
     @Test

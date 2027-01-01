@@ -10,6 +10,7 @@ import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -17,9 +18,13 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import io.github.bitterorange.livelauncher.config.ServerConfig
 import io.github.bitterorange.livelauncher.config.StoredConfig
 import io.github.bitterorange.livelauncher.device.DeviceAnswerException
@@ -134,6 +139,9 @@ class PlaybackController(
     private var progressSince = C.TIME_UNSET
     private var suppressedSince = C.TIME_UNSET
     private val period = Timeline.Period()
+
+    private val stalls = StallWatch(now)
+    private var videoBitrate = Format.NO_VALUE
 
     fun addListener(listener: Listener) {
         listeners += listener
@@ -393,6 +401,7 @@ class PlaybackController(
         lastProgressAt = now()
         progressSince = C.TIME_UNSET
         suppressedSince = C.TIME_UNSET
+        stalls.reset()
         // A new source always fetches the master again, with a new start point
         // and freshly signed segment addresses.
         current.setMediaSource(source, /* resetPosition = */ true)
@@ -417,18 +426,37 @@ class PlaybackController(
                     else -> fail(Failure.of(error), error)
                 }
             }
-            override fun onPlaybackStateChanged(playbackState: Int) = refreshStatus()
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_BUFFERING && progressSince != C.TIME_UNSET && isTooMuch()) {
+                    access?.let { return open(it) }
+                }
+                refreshStatus()
+            }
             override fun onTracksChanged(tracks: Tracks) {
                 applyAudioPreference()
                 notifyListeners()
             }
         })
+        addAnalyticsListener(object : AnalyticsListener {
+            override fun onDownstreamFormatChanged(eventTime: AnalyticsListener.EventTime, mediaLoadData: MediaLoadData) {
+                val format = mediaLoadData.trackFormat ?: return
+                if (mediaLoadData.trackType != C.TRACK_TYPE_AUDIO) videoBitrate = format.bitrate
+            }
+        })
+    }
+
+    /** The picture has just stopped. Tells whether only a new start leads to a lower quality. */
+    private fun isTooMuch(): Boolean {
+        val offered = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_VIDEO }
+            .flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { group.getTrackFormat(it).bitrate } }
+        val lowest = offered.filter { it != Format.NO_VALUE }.minOrNull() ?: return false
+        return stalls.onStall(videoBitrate, lowest, DefaultBandwidthMeter.getSingletonInstance(context).bitrateEstimate)
     }
 
     private fun fail(kind: Failure, error: Throwable?) {
         if (!attemptActive) return
         val old = access?.takeIf { !it.isToken }
-        val gone = old != null && isGone(old, kind)
+        val gone = old != null && isGone(old, kind, error)
         if (gone) oldServerRetryAt = now() + SLOW_RECHECK_MS
         if (old != null && (gone || kind == Failure.UNAUTHORIZED)) {
             // The next answer about this device tells whether it has to be bound.
@@ -442,10 +470,20 @@ class PlaybackController(
     }
 
     /** The old address may no longer exist, while the server of this app answers. */
-    private fun isGone(old: Access, kind: Failure): Boolean {
+    private fun isGone(old: Access, kind: Failure, error: Throwable?): Boolean {
         if (old.url.sameOriginAs(session.origin)) return false
-        if (kind != Failure.NETWORK && kind != Failure.SERVER && kind != Failure.TLS && kind != Failure.STUCK) return false
-        return passwordFails.get() || schedule.failure != null && unboundAt >= schedule.failingSince
+        val possible = when (kind) {
+            Failure.NETWORK, Failure.TLS, Failure.STUCK -> true
+            Failure.STALE_ASSET -> true // 403; from a relay only right after a restart.
+            Failure.SERVER -> {
+                // A relay without a signal answers 5xx, and that passes.
+                val refusal = generateSequence(error) { it.cause }.take(16)
+                    .firstNotNullOfOrNull { it as? HttpDataSource.InvalidResponseCodeException }
+                refusal == null || refusal.responseCode < 500
+            }
+            else -> false
+        }
+        return possible && (passwordFails.get() || schedule.failure != null && unboundAt >= schedule.failingSince)
     }
 
     /** The token has ended and the keystore gives no signature for a new one. */

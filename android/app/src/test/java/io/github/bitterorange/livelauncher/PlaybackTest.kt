@@ -585,6 +585,28 @@ class PlaybackTest {
         assertTrue(SystemClock.elapsedRealtime() - boundAt < 30_000)
     }
 
+    /** What the old address leads to after five minutes with this answer to everything. */
+    private fun withAnOldAddressThatAnswers(code: Int): PlaybackStatus {
+        withLogin()
+        withAnOldAddress()
+        foreign.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(code)
+        }
+        controller.start(owner)
+        waitUntil("five minutes", stepMs = 500) {
+            SystemClock.elapsedRealtime() > 300_000 && controller.status != PlaybackStatus.Connecting
+        }
+        return controller.status
+    }
+
+    @Test
+    fun anOldAddressWithAnotherOwnerDoesNotHideTheBindingScreen() =
+        assertEquals(PlaybackStatus.NeedsSetup, withAnOldAddressThatAnswers(403))
+
+    @Test
+    fun anOldAddressWithoutASignalIsNotReportedAsAMissingBinding() =
+        assertEquals(Failure.SERVER, (withAnOldAddressThatAnswers(502) as? PlaybackStatus.Waiting)?.failure)
+
     @Test
     fun aHomeWithoutNetworkIsNotReportedAsAMissingBinding() {
         withLogin()

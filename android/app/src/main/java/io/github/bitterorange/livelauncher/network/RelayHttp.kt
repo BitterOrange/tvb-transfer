@@ -69,6 +69,7 @@ object RelayHttp {
         .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(8, TimeUnit.SECONDS)
-        // Finds connections that died while the device was asleep.
-        .pingInterval(15, TimeUnit.SECONDS)
+        // Finds dead connections. On a slow link the answer waits behind a whole
+        // segment, so a short time would cut downloads that are almost complete.
+        .pingInterval(30, TimeUnit.SECONDS)
 }
