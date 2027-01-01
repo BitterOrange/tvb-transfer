@@ -1,5 +1,6 @@
 package io.github.bitterorange.livelauncher
 
+import android.animation.ValueAnimator
 import android.app.Application
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -24,6 +25,7 @@ import io.github.bitterorange.livelauncher.home.HomeSetupService
 import io.github.bitterorange.livelauncher.ui.BindingCard
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import okhttp3.HttpUrl
@@ -75,7 +77,8 @@ open class App : Application() {
     /** Null while the keystore does not answer. Not on the main thread. */
     fun bindingCard(): BindingCard? = try {
         val identity = deviceKey.identity()
-        card?.takeIf { it.identity === identity } ?: BindingCard(origin, identity).also { card = it }
+        card?.takeIf { it.identity === identity }
+            ?: BindingCard(origin, identity, resources.displayMetrics.density).also { card = it }
     } catch (_: Exception) {
         null
     }
@@ -87,19 +90,23 @@ open class App : Application() {
     /** Null without a home network. Call only while the activity is in front. */
     internal fun openHomeSetup(): HomeSetup? {
         homeSetup?.let { if (it.reuse()) return it }
-        val address = HomeSetup.homeAddress(this) ?: return null
         val setup = try {
-            HomeSetup(this, address, { binding() != Binding.UNBOUND }) {
+            HomeSetup(this, ::homeAddress, { binding() != Binding.UNBOUND }) {
                 homeSetup = null
                 HomeSetupService.stop()
             }
         } catch (_: IOException) {
-            return null // The network went away at this moment.
+            return null
         }
         homeSetup = setup
         HomeSetupService.start(this)
         return setup
     }
+
+    protected open fun homeAddress(): InetAddress? = HomeSetup.homeAddress(this)
+
+    /** Everything that moves on the screen asks this first. */
+    open fun animationsEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled()
 
     override fun onCreate() {
         super.onCreate()

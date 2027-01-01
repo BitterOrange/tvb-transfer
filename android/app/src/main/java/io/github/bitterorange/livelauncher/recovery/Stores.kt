@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.core.content.edit
 import io.github.bitterorange.livelauncher.network.AuthGate
 import io.github.bitterorange.livelauncher.player.AudioPreference
+import io.github.bitterorange.livelauncher.ui.figure.LoaderChoice
 
 /** Small non-secret state. Every write is synchronous so that it survives a crash. */
 class AppState(private val context: Context) {
@@ -68,6 +69,15 @@ class AppState(private val context: Context) {
                 putInt("audio_index", value.index)
             }
         }
+
+    var loader: LoaderChoice
+        get() = LoaderChoice.of(preferences.getString("loader", null))
+        set(value) = preferences.edit(commit = true) { putString("loader", value.key) }
+
+    /** Plainer wording for elders. */
+    var elderCopy: Boolean
+        get() = preferences.getBoolean("elder_copy", false)
+        set(value) = preferences.edit(commit = true) { putBoolean("elder_copy", value) }
 
     private fun bootCount(): Int = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
 }

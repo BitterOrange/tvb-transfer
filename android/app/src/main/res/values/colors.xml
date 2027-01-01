@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="icon_background">#16324F</color>
+    <!-- The palette of android/design. Everything on the screen uses these names. -->
+    <color name="bg">#FF141413</color>
+    <color name="ink">#FFFAF9F5</color>
+    <color name="ink2">#FFE8E6DC</color>
+    <color name="ink3">#FFB0AEA5</color>
+    <color name="accent">#FFD97757</color>
+    <!-- ink3 at 34 %: the still line below a moving one. -->
+    <color name="track">#57B0AEA5</color>
+    <!-- bg at 72 %: the disc below the hold ring. -->
+    <color name="hold_plate">#B8141413</color>
+    <!-- ink at 9 %. -->
+    <color name="btn">#17FAF9F5</color>
+    <color name="btn_focus">#FFFAF9F5</color>
+    <color name="btn_press">#FFE8E6DC</color>
 </resources>

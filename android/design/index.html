@@ -384,7 +384,7 @@ const COPY = {
     bindStates:{bound:'已绑定', password:'使用旧密码播放', unbound:'未绑定'},
     bindDetails:(host,state,code)=>'服务器：'+host+'\n状态：'+state+'\n核对码：'+code+'\n\n绑定：手机扫码，填核对码和邀请码；\n也可以把画面拍照发给家人。',
     bindNoKey:host=>'服务器：'+host+'\n暂时读不到这台电视的密钥，正在重试，请稍等。',
-    homeScan:'1. 手机连接同一个 Wi-Fi，扫描二维码。\n2. 在下面打开开发者选项，进入“无线调试”并打开，再选“使用配对码配对设备”。\n3. 把电视上的配对码填到手机页面，按手机上的提示操作。\n\n没有“开发者选项”时，先打开“关于”，在“Android TV 操作系统版本号”上连按 7 次确认键。\n“无线调试”打开后又自动关闭时，请让电视连接 Wi-Fi，只接网线不行。',
+    homeScan:'1. 手机连接同一个 Wi-Fi，扫描二维码。\n2. 选左边的“打开开发者选项”，进入“无线调试”并打开，再选“使用配对码配对设备”。\n3. 把电视上的配对码填到手机页面，按手机上的提示操作。\n\n没有“开发者选项”时，先打开“关于”，在“Android TV 操作系统版本号”上连按 7 次确认键。\n“无线调试”打开后又自动关闭时，请让电视连接 Wi-Fi，只接网线不行。',
     homeUrl:'http://192.168.1.10:41234/0123456789abcdef/',
     homeStatus:{
       short:'还没有找到配对窗口。请在电视上打开“使用配对码配对设备”。',
@@ -791,41 +791,54 @@ ${BIND_STATES[i][1]?bindMsg(BIND_STATES[i][1],BIND_STATES[i][2]):''}${BIND_STATE
 </html>`;
 
 /* The default-launcher page, served by the small server on the television, which replaces {{DISABLE}} and {{RESTORE}} */
-const HOME_CSS=PAGE_CSS.replace('[hidden]{display:none}','h2{margin:2.5rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line);font-size:1.125rem;font-weight:400}\nol{margin:0 0 1rem;padding-left:1.4rem}\ntextarea{box-sizing:border-box;width:100%;height:6.5em;padding:.625rem .75rem;font:.875rem/1.4 ui-monospace,monospace;color:var(--ink);background:var(--field);border:2px solid var(--line);border-radius:.5rem}\nbutton.quiet{color:var(--ink);background:none;border-color:var(--line)}\nbutton:disabled,input:disabled{opacity:.45}\n.msg i,.msg svg{display:none}\n.busy .spin,.done .ok,.risk .rest{display:block}\n.spin{box-sizing:border-box;border:3px solid var(--line);border-top-color:var(--ink);border-radius:50%;animation:turn 3.2s linear infinite}\n.risk{border-color:var(--hot)}\n#code{font-size:2rem;letter-spacing:.25em;text-align:center}\n@keyframes turn{to{transform:rotate(360deg)}}\n@media (prefers-reduced-motion:reduce){.spin{animation:none}}\n[hidden]{display:none}');
+const HOME_CSS=PAGE_CSS.replace('[hidden]{display:none}','h2{margin:2.5rem 0 .5rem;padding-top:1rem;border-top:1px solid var(--line);font-size:1.125rem;font-weight:400}\nol{margin:0 0 1rem;padding-left:1.4rem}\ntextarea{box-sizing:border-box;width:100%;height:6.5em;padding:.625rem .75rem;font:.875rem/1.4 ui-monospace,monospace;color:var(--ink);background:var(--field);border:2px solid var(--line);border-radius:.5rem}\nbutton.quiet{color:var(--ink);background:none;border-color:var(--line)}\nbutton:disabled,input:disabled{opacity:.45}\n.msg i,.msg svg{display:none}\n.busy .spin,.done .ok,.risk .rest,.fail .rest,#lost svg{display:block}\n.spin{box-sizing:border-box;border:3px solid var(--line);border-top-color:var(--ink);border-radius:50%;animation:turn 3.2s linear infinite}\n.risk,.fail{border-color:var(--hot)}\n#code{font-size:2rem;letter-spacing:.25em;text-align:center}\n@keyframes turn{to{transform:rotate(360deg)}}\n@media (prefers-reduced-motion:reduce){.spin{animation:none}}\n[hidden]{display:none}');
 const HOME_LOST='与电视的连接断开了。如果电视已回到直播画面，可以关闭本页；否则请在电视上重新打开“设为默认桌面”并重新扫码。';
 const HOME_ASK={disable:'确定停用原来的桌面吗？之后按 Home 键会进入直播桌面。',restore:'确定恢复原来的桌面吗？'};
 const HOME_SCRIPT=`const $=id=>document.getElementById(id);
-let busy=false,ask=null,last=null,done=false;
+const ASK={disable:'${HOME_ASK.disable}',restore:'${HOME_ASK.restore}'};
+let busy=false,turn=0,ask=null,last=null,done=false;
+function lock(on){for(const b of document.querySelectorAll('section button,section input'))b.disabled=on;}
 function show(s){
   last=s;done=s.step==='done';
   if(s.busy||s.step!=='choose')ask=null;
   $('text').textContent=s.text;
-  $('state').className='msg'+(s.busy?' busy':done?' done':s.risk?' risk':'');
-  $('lost').hidden=true;
+  $('state').className='msg'+(s.busy?' busy':done?' done':s.risk?' risk':s.kind==='fail'?' fail':'');
   $('pair').hidden=s.step!=='pair';
   $('choose').hidden=s.step!=='choose';
   $('sure').hidden=!ask;
+  $('q').textContent=ask?ASK[ask]:'';
   $('disable').hidden=$('restore').hidden=!!ask;
   $('risk').hidden=!s.risk||!!ask;
-  for(const b of document.querySelectorAll('section button,section input'))b.disabled=s.busy;
+  lock(!!s.busy);
 }
+function lost(){$('lost').hidden=false;$('state').className='msg';}
 async function call(path,fields){
   const r=await fetch(path,fields?{method:'POST',body:new URLSearchParams(fields)}:{});
   if(!r.ok)throw 0;
-  show(await r.json());
+  const s=await r.json();
+  $('lost').hidden=true;
+  return s;
 }
 async function poll(){
   if(done)return;
-  try{if(!busy)await call('status');}
-  catch(e){$('lost').hidden=false;$('state').className='msg';}
+  if(!busy){
+    const t=turn;
+    try{const s=await call('status');if(t===turn)show(s);}
+    catch(e){if(t===turn)lost();}
+  }
   setTimeout(poll,1500);
 }
-async function act(path,fields){busy=true;try{await call(path,fields);}catch(e){}finally{busy=false;}}
-function sure(kind,q){ask=kind;$('q').textContent=q;show(last);}
+async function act(path,fields){
+  busy=true;turn++;lock(true);
+  try{show(await call(path,fields));}
+  catch(e){if(last)show(last);lost();}
+  busy=false;
+}
+function sure(kind){ask=kind;show(last);}
 $('form').onsubmit=e=>{e.preventDefault();act('pair',{code:$('code').value});$('code').value='';};
-$('disable').onclick=()=>sure('disable','${HOME_ASK.disable}');
-$('restore').onclick=()=>sure('restore','${HOME_ASK.restore}');
-$('yes').onclick=()=>{const k=ask;ask=null;act(k,{});};
+$('disable').onclick=()=>sure('disable');
+$('restore').onclick=()=>sure('restore');
+$('yes').onclick=()=>{const k=ask;if(!k)return;ask=null;act(k,{});};
 $('no').onclick=()=>{ask=null;show(last);};
 $('risk').onclick=()=>act('disable',{risk:'1'});
 for(const b of document.querySelectorAll('[data-copy]'))b.onclick=()=>{
@@ -881,27 +894,27 @@ ${MARK_SVG}
 ${HOME_SCRIPT}
 <\/script>
 </html>`;
-/* Every status sentence: [step, busy, risk, text] */
+/* Every status sentence: [step, busy, risk, text, kind]; kind is info unless given */
 const HOME_STATUS = [
   ['pair',0,0,'还没有找到配对窗口。请在电视上打开“使用配对码配对设备”。'],
   ['pair',0,0,'电视正在显示配对码，请填在下面。'],
   ['pair',1,0,'正在配对…'],
-  ['pair',0,0,'配对码不对。请核对电视上的配对码再填一次；窗口已经关闭的话，请重新打开。'],
-  ['pair',0,0,'没有配对成功（SocketTimeoutException）。请重新打开电视上的配对窗口再试。'],
-  ['pair',0,0,'已经配对，但连不上无线调试。请在电视上关闭再打开“无线调试”，然后重新配对。'],
-  ['pair',0,0,'与无线调试的连接断开了（SocketTimeoutException），改动可能只完成了一半。先不要重启电视。请连接 Wi-Fi、打开“无线调试”，重新配对后再停用或恢复一次。'],
+  ['pair',0,0,'配对码不对。请核对电视上的配对码再填一次；窗口已经关闭的话，请重新打开。','fail'],
+  ['pair',0,0,'没有配对成功（SocketTimeoutException）。请重新打开电视上的配对窗口再试。','fail'],
+  ['pair',0,0,'已经配对，但连不上无线调试。请在电视上关闭再打开“无线调试”，然后重新配对。','fail'],
+  ['pair',0,0,'与无线调试的连接断开了（SocketTimeoutException），改动可能只完成了一半。先不要重启电视。请连接 Wi-Fi、打开“无线调试”，重新配对后再停用或恢复一次。','fail'],
   ['choose',0,0,'已连接。现在使用的是原来的桌面。'],
   ['choose',0,0,'已连接。原来的桌面已经停用。'],
-  ['choose',0,0,'已连接。上次的改动只完成了一半。请再停用一次，或恢复原来的桌面。'],
+  ['choose',0,0,'已连接。上次的改动只完成了一半。请再停用一次，或恢复原来的桌面。','fail'],
   ['choose',1,0,'正在处理，请不要关闭电视…'],
-  ['choose',0,0,'这台电视还没有绑定。请先绑定并确认能播放，再停用原来的桌面。'],
-  ['choose',0,0,'这个版本的直播桌面不能作为默认桌面，请安装正式版。没有做任何改动。'],
-  ['choose',0,0,'这台设备上没有找到 Google TV 的桌面。没有做任何改动。'],
-  ['choose',0,1,COPY.menu.homeStatus.long],
-  ['choose',0,0,COPY.menu.homeStatus.failed],
-  ['choose',0,0,'没有成功，也没能完全恢复。先不要重启电视。请确认电视已连接 Wi-Fi、“无线调试”已打开，再点“恢复原来的桌面”。'],
-  ['done',0,0,'完成。按遥控器的 Home 键会进入直播桌面。\n请保持“USB 调试”和“无线调试”开启，以后需要恢复时会用到。'],
-  ['done',0,0,'完成。原来的桌面已经恢复。']
+  ['choose',0,0,'这台电视还没有绑定。请先绑定并确认能播放，再停用原来的桌面。','fail'],
+  ['choose',0,0,'这个版本的直播桌面不能作为默认桌面，请安装正式版。没有做任何改动。','fail'],
+  ['choose',0,0,'这台设备上没有找到 Google TV 的桌面。没有做任何改动。','fail'],
+  ['choose',0,1,COPY.menu.homeStatus.long,'fail'],
+  ['choose',0,0,COPY.menu.homeStatus.failed,'fail'],
+  ['choose',0,0,'没有成功，也没能完全恢复。先不要重启电视。请确认电视已连接 Wi-Fi、“无线调试”已打开，再点“恢复原来的桌面”。','fail'],
+  ['done',0,0,'完成。按遥控器的 Home 键会进入直播桌面。\n请保持“USB 调试”和“无线调试”开启，以后需要恢复时会用到。','ok'],
+  ['done',0,0,'完成。原来的桌面已经恢复。','ok']
   /* ⚓ End of the HOME_STATUS registry: append above this line */
 ];
 
@@ -917,16 +930,16 @@ function mountPage(host,html,dark){ const r=host.shadowRoot||host.attachShadow({
   if(!host._wired){ host._wired=true; r.addEventListener('submit',e=>e.preventDefault()); r.addEventListener('click',e=>{ const id=e.target.closest('button')&&e.target.closest('button').id;
     if(id==='disable'||id==='restore'){ HS.ask=id; homeRender(); } if(id==='no'||id==='yes'){ HS.ask=null; homeRender(); } }); }
   return r; }
-const HS={i:-1,step:null,busy:false,risk:false,ask:null,lost:false,text:'正在连接电视…'};
+const HS={i:-1,step:null,busy:false,risk:false,kind:'info',ask:null,lost:false,text:'正在连接电视…'};
 function homeStub(r,s){ const g=id=>r.getElementById(id), ask=s.ask&&s.step==='choose'&&!s.busy?s.ask:null;
-  g('text').textContent=s.text; g('state').className='msg'+(s.lost?'':(s.busy||!s.step)?' busy':s.step==='done'?' done':s.risk?' risk':'');
+  g('text').textContent=s.text; g('state').className='msg'+(s.lost?'':(s.busy||!s.step)?' busy':s.step==='done'?' done':s.risk?' risk':s.kind==='fail'?' fail':'');
   g('lost').hidden=!s.lost; g('pair').hidden=s.step!=='pair'; g('choose').hidden=s.step!=='choose';
   g('sure').hidden=!ask; g('q').textContent=ask?HOME_ASK[ask]:''; g('disable').hidden=g('restore').hidden=!!ask; g('risk').hidden=!s.risk||!!ask;
   r.querySelectorAll('section button,section input').forEach(b=>b.disabled=!!s.busy); }
 function homeRender(){ ['#phL','#phD'].forEach(h=>{ const r=$(h).shadowRoot; if(r&&r.getElementById('state')) homeStub(r,HS); });
   press('#hStep button',b=>b.dataset.step===String(HS.step)); press('#hFlags button',b=>b.dataset.f==='ask-disable'?HS.ask==='disable':b.dataset.f==='ask-restore'?HS.ask==='restore':!!HS[b.dataset.f]); $('#hText').value=HS.i; }
 function homePick(i){ HS.i=i; const row=HOME_STATUS[i]; HS.ask=null; HS.lost=false;
-  if(row){ HS.step=row[0]; HS.busy=!!row[1]; HS.risk=!!row[2]; HS.text=row[3]; } else { HS.step=null; HS.busy=false; HS.risk=false; HS.text='正在连接电视…'; } homeRender(); }
+  if(row){ HS.step=row[0]; HS.busy=!!row[1]; HS.risk=!!row[2]; HS.text=row[3]; HS.kind=row[4]||'info'; } else { HS.step=null; HS.busy=false; HS.risk=false; HS.kind='info'; HS.text='正在连接电视…'; } homeRender(); }
 function showPhones(e){ const on=!!(e&&e.phone); $('#phones').hidden=!on; $('#fit').style.visibility=on?'hidden':''; $('#homeBox').hidden=!(on&&e.phone.page==='home');
   if(on){ const html=e.phone.page==='bind'?bindPage(e.phone.i):HOME_PAGE, title=e.phone.page==='bind'?'绑定电视 · tvb.example.com':'直播桌面设置 · 192.168.1.10';
     [['#phL',false],['#phD',true]].forEach(([h,d])=>{ mountPage($(h),html,d); $(h).previousElementSibling.textContent=title+(d?'（深色）':'（浅色）'); $(h).scrollTop=0; });
@@ -1329,10 +1342,11 @@ const SPEC = [
     tbl(['step','busy','risk','显示','禁用','状态框的样子'],HOME_RULES)+
     `<ul><li>确认一步：按「停用原来的桌面，改用直播桌面」或「恢复原来的桌面」后，三个按钮换成一句问话（原文：「${HOME_ASK.disable}」「${HOME_ASK.restore}」）和「确定」「取消」。busy 或 step 不再是 choose 时自动收起。「我知道可能要重新连接 Wi-Fi，继续」本身就是确认，按下直接执行。</li>
     <li>连接断开：状态框保留最后一句，下面另起一个出错样式的框显示「${HOME_LOST}」；下一次查询成功它就消失。step 到过 done 以后不再查询，所以「完成。…」不会被盖掉。</li>
-    <li>样式只能从 step、busy、risk 推断：busy 转圈，done 是完成，risk 是提醒，其余一律普通。pair 和 choose 里的出错句子与普通句子分不开，见行为改动表最后一条。</li>
+    <li>状态 JSON 里的 kind 是 info、ok 或 fail。样式依次判断：busy 转圈，done 是完成，risk 是提醒，kind 为 fail 是出错（与提醒同样的描边和图形），其余一律普通。</li>
+    <li>按下「确定」后，全部按钮先禁用，等电视回答；按下之前发出的查询，回答晚到也不采用。请求失败时按钮恢复，并显示断开提示。</li>
     <li>转圈是一个 CSS 圆环，3.2 秒一圈，与电视上的月行同速；系统要求减少动效时不转。</li>
     <li>复制按钮的文字短暂变成「已复制」或「请长按上面的文字复制」，2 秒后复原。发送后清空配对码，不回显。</li></ul>
-    <p>全文（脚本是示意，按上表实现即可）：</p><pre>${esc(HOME_PAGE)}</pre>`}
+    <p>全文：</p><pre>${esc(HOME_PAGE)}</pre>`}
   ,{id:'brand', title:'图标、横幅、启动窗口', html:()=>`<div class="figs">
       <figure class="lit"><div style="width:108px;height:108px;background:#141413;border-radius:50%;overflow:hidden" data-raw="iconFg"></div><figcaption>应用图标（圆形遮罩）</figcaption></figure>
       <figure class="lit"><div style="width:108px;height:108px;background:#141413;border-radius:24px;overflow:hidden" data-raw="iconFg"></div><figcaption>应用图标（圆角方形遮罩）</figcaption></figure>
@@ -1385,8 +1399,8 @@ const BANNER_TEXT=[{t:'直播桌面',x:132,base:90,size:38,color:'#FAF9F5',font:
 const PHONE_COLORS=[['--bg','#faf9f5','#141413','ink / bg','页面底色'],['--ink','#141413','#faf9f5','bg / ink','文字；主按钮的底（字用 --bg）；图标'],
   ['--soft','#5e5d59','#b0aea5','— / ink3','底部小字'],['--line','#b0aea5','#5e5d59','ink3 / —','输入框和普通提示框的描边、分隔线、占位符'],
   ['--field','#ffffff','#1f1e1d','—','输入框的底'],['--hot','#d97757','#d97757','accent','标记里的月亮；出错和提醒框的描边；焦点外圈'],['--ok','#788c5d','#788c5d','aux2','完成框的底，上面的字固定用 #141413']];
-const HOME_RULES=[['pair','否','—','三步说明、配对码输入框、「配对」','—','普通描边，无图标'],['pair','是','—','同上','输入框和「配对」禁用','转圈'],
-  ['choose','否','否','「停用原来的桌面，改用直播桌面」「恢复原来的桌面」','—','普通描边，无图标'],
+const HOME_RULES=[['pair','否','—','三步说明、配对码输入框、「配对」','—','普通描边，无图标；kind 为 fail 时陶土橙描边 + 安静图形'],['pair','是','—','同上','输入框和「配对」禁用','转圈'],
+  ['choose','否','否','「停用原来的桌面，改用直播桌面」「恢复原来的桌面」','—','普通描边，无图标；kind 为 fail 时陶土橙描边 + 安静图形'],
   ['choose','否','是','「停用…」「我知道可能要重新连接 Wi-Fi，继续」「恢复…」','—','陶土橙描边 + 安静图形'],
   ['choose','是','任意','同上两行','全部禁用；确认一步自动收起','转圈'],['done','—','—','两组都隐藏，只剩状态文字；停止查询','—','绿底 + 对勾'],
   ['还没有回答','—','—','两组都隐藏','—','「正在连接电视…」+ 转圈']];
@@ -1428,7 +1442,7 @@ const CHANGES = [
   ['卡顿','4 秒后盖 80% 的黑加字','1.5 秒出加载指示、遮罩 62%；4 秒出字、遮罩 86%','慢慢暗下来，不像突然黑屏','用播放器的缓冲状态起算，不等 4 秒'],
   ['故障期间的标题','每轮重试换两次','标题不换；重试时倒计时一行让位','一次故障只说一件事','界面记住当前的故障，S3、S4 不换标题'],
   ['请联系家人的画面','和别的一样','安静图形，不转圈；倒计时不配图形','转圈是在说“等等就好”','按故障种类分两类'],
-  ['长时间故障','不变','60、90、120 秒分三步隐去旧画面；10 分钟后调暗、换位','防烧屏；旧新闻不久留','S7、S9、S10 由界面自己计时'],
+  ['长时间故障','不变','60、90、120 秒分三步隐去旧画面；10 分钟后调暗、换位','防烧屏；旧新闻不久留','S8、S10 由界面自己计时；S7、S9 不做'],
   ['开机首帧','黑','标记画在正中接住启动图标，再落到加载指示的位置','图标在正中，加载指示不在','启动窗口用 splash 图标；S2 首帧先画标记'],
   ['画质切换','300 ms 线性淡出','时长不变，缓动改为 move','更柔和，盖住的总时间没有变长','只换插值器'],
   ['绑定画面','标题 44sp，核对码 64sp，各占一行','标题 54sp；核对码 48sp 与标签同一行；分隔线上有一个小圆点','「请联系家人」应当最醒目；右栏要放得下','新布局；核对码仍是一个 TextView'],
@@ -1441,7 +1455,7 @@ const CHANGES = [
   ['手机页面的提示框','红 / 绿','出错：陶土橙描边 + 安静图形；完成：绿底 + 对勾','出错也要平静，又要一眼分得开','绑定页只改模板和 CSS'],
   ['手机页面的确认一步','浏览器自带的确认框','页面内的一问两答（「确定」「取消」）','和页面是一家人；文字可控','新增两条字符串'],
   ['「设为默认桌面」页断开时','断开提示盖掉最后一句','最后一句保留，断开提示另起一行；step 为 done 后不再查询','「完成。…」不该被盖掉','只改页面脚本，电视端不用动'],
-  ['按结果区分样式（建议）','出错、成功、进行中一个样','现在只能从 step、busy、risk 推断；出错和普通消息分不开','—','状态 JSON 增加一个字段，如 kind：info / ok / fail']
+  ['按结果区分样式','出错、成功、进行中一个样','出错：陶土橙描边 + 安静图形，与普通消息分开','只看 step、busy、risk 分不出来','状态 JSON 增加字段 kind：info / ok / fail']
   /* ⚓ End of the CHANGES registry: append above this line */
 ];
 /* Copy proposals: [where, today, proposed, why, what engineering has to do] */

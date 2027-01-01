@@ -103,6 +103,13 @@ class PlaybackController(
         private set
     var status: PlaybackStatus = PlaybackStatus.Idle
         private set
+
+    /**
+     * Since when the player has been buffering while [status] is still Playing;
+     * otherwise [C.TIME_UNSET]. Known long before the status changes.
+     */
+    var stalledSince = C.TIME_UNSET
+        private set
     var lastErrorSummary: String = ""
         private set
 
@@ -136,6 +143,9 @@ class PlaybackController(
 
     private var lastPosition = C.TIME_UNSET
     private var lastProgressAt = 0L
+
+    /** When the player last had a picture to show. Movement is seen only by the next tick. */
+    private var readyAt = 0L
     private var progressSince = C.TIME_UNSET
     private var suppressedSince = C.TIME_UNSET
     private val period = Timeline.Period()
@@ -427,6 +437,14 @@ class PlaybackController(
                 }
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    readyAt = now()
+                    setStalled(C.TIME_UNSET)
+                } else if (playbackState == Player.STATE_BUFFERING && attemptActive &&
+                    status == PlaybackStatus.Playing && stalledSince == C.TIME_UNSET
+                ) {
+                    setStalled(now())
+                }
                 if (playbackState == Player.STATE_BUFFERING && progressSince != C.TIME_UNSET && isTooMuch()) {
                     access?.let { return open(it) }
                 }
@@ -597,7 +615,7 @@ class PlaybackController(
     private fun refreshStatus() {
         if (!attemptActive) return
         val current = player ?: return
-        val stalledFor = now() - lastProgressAt
+        val stalledFor = now() - maxOf(lastProgressAt, readyAt)
         setStatus(
             when {
                 current.playbackState == Player.STATE_READY && stalledFor < QUIET_MS -> PlaybackStatus.Playing
@@ -620,6 +638,13 @@ class PlaybackController(
     private fun setStatus(next: PlaybackStatus) {
         if (next == status) return
         status = next
+        if (next != PlaybackStatus.Playing) stalledSince = C.TIME_UNSET
+        notifyListeners()
+    }
+
+    private fun setStalled(since: Long) {
+        if (since == stalledSince) return
+        stalledSince = since
         notifyListeners()
     }
 

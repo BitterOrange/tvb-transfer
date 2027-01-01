@@ -13,6 +13,8 @@ cd "$work"
 mkdir -p media
 quality=720p
 pids=()
+# run.py recognises playback by a source of full colours that moves in most of the
+# picture. Another source than testsrc2 needs new limits there.
 video() { # <name> <size> <bit rate> [filter]
   ffmpeg -v error -y -f lavfi -i "testsrc2=size=$2:rate=25${4:+,$4}" -t 600 \
     -c:v libx264 -preset ultrafast -profile:v main -g 200 -keyint_min 200 -sc_threshold 0 \

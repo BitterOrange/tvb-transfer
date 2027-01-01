@@ -15,6 +15,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import io.github.bitterorange.livelauncher.ui.figure.Easing
 
 /**
  * Blends from one resolution to the next. While the player replaces its decoder,
@@ -38,7 +39,8 @@ class QualityFade(
     private val giveUp = Runnable(::fade)
     private val fadeOut = Runnable {
         val view = cover ?: return@Runnable
-        view.animate().alpha(0f).setDuration(FADE_MS).withEndAction { if (cover === view) clear() }
+        view.animate().alpha(0f).setDuration(FADE_MS).setInterpolator(Easing.MOVE)
+            .withEndAction { if (cover === view) clear() }
     }
 
     private val listener = object : AnalyticsListener {

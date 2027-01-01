@@ -10,107 +10,232 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <LinearLayout
+    <!-- Solid until the first prompt, like the window behind it. -->
+    <View
+        android:id="@+id/prompt_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg"
+        android:importantForAccessibility="no" />
+
+    <!-- The figure has a fixed place. The title grows upwards from it, the details downwards. -->
+    <RelativeLayout
         android:id="@+id/message"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#CC000000"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="48dp"
+        android:clipChildren="false"
+        android:paddingHorizontal="@dimen/safe_x"
         android:visibility="gone">
+
+        <View
+            android:id="@+id/prompt_centre"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_centerInParent="true" />
 
         <TextView
             android:id="@+id/message_title"
-            android:layout_width="wrap_content"
+            style="@style/Words.Prompt"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:textColor="@android:color/white"
-            android:textSize="54sp"
-            android:textStyle="bold" />
+            android:layout_above="@id/prompt_centre"
+            android:layout_marginBottom="@dimen/prompt_title_above_centre"
+            android:alpha="0"
+            android:visibility="invisible" />
+
+        <FrameLayout
+            android:id="@+id/prompt_figure"
+            android:layout_width="@dimen/prompt_figure"
+            android:layout_height="@dimen/prompt_figure"
+            android:layout_centerInParent="true"
+            android:importantForAccessibility="noHideDescendants"
+            android:translationY="@dimen/prompt_figure_drop">
+
+            <io.github.bitterorange.livelauncher.ui.figure.LoaderView
+                android:id="@+id/prompt_loader"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0"
+                android:visibility="invisible" />
+
+            <ImageView
+                android:id="@+id/prompt_quiet"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0"
+                android:contentDescription="@null"
+                android:src="@drawable/figure_quiet"
+                android:visibility="invisible" />
+
+            <io.github.bitterorange.livelauncher.ui.figure.DotView
+                android:id="@+id/prompt_dot"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0"
+                android:visibility="invisible" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/message_detail"
-            android:layout_width="wrap_content"
+            style="@style/Words.Detail"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            android:gravity="center"
-            android:lineSpacingMultiplier="1.2"
-            android:textColor="#DDFFFFFF"
-            android:textSize="34sp" />
-    </LinearLayout>
+            android:layout_below="@id/prompt_centre"
+            android:layout_marginTop="@dimen/prompt_detail_below_centre"
+            android:alpha="0"
+            android:visibility="invisible" />
+
+        <TextView
+            android:id="@+id/message_detail2"
+            style="@style/Words.Detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_below="@id/message_detail"
+            android:alpha="0"
+            android:visibility="invisible" />
+    </RelativeLayout>
+
+    <!-- At the place where the start window shows the same mark. -->
+    <ImageView
+        android:id="@+id/prompt_mark"
+        android:layout_width="@dimen/prompt_figure"
+        android:layout_height="@dimen/prompt_figure"
+        android:layout_gravity="center"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:src="@drawable/figure_mark"
+        android:visibility="gone" />
 
     <!-- Opaque, because the last picture may still be behind it. -->
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/binding"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@android:color/black"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:paddingHorizontal="48dp"
-        android:paddingVertical="24dp"
+        android:alpha="0"
+        android:background="@color/bg"
         android:visibility="gone">
 
         <ImageView
             android:id="@+id/binding_qr"
             android:layout_width="280dp"
-            android:layout_height="280dp" />
+            android:layout_height="280dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginStart="@dimen/safe_x"
+            android:background="@drawable/qr_plate"
+            android:clipToOutline="true"
+            android:contentDescription="@null" />
 
         <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="48dp"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginVertical="@dimen/safe_y"
+            android:layout_marginStart="376dp"
+            android:layout_marginEnd="@dimen/safe_x"
+            android:clipChildren="false"
+            android:gravity="center_vertical"
             android:orientation="vertical">
 
             <TextView
-                android:layout_width="wrap_content"
+                android:id="@+id/binding_title"
+                style="@style/Words.Title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <!-- A line with the dot above its start, in the space that the title leaves. -->
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="14dp"
+                android:layout_marginBottom="12dp"
+                android:clipChildren="false"
+                android:importantForAccessibility="noHideDescendants">
+
+                <io.github.bitterorange.livelauncher.ui.figure.DotView
+                    android:id="@+id/binding_dot"
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:translationY="-4dp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="2dp"
+                    android:layout_gravity="bottom"
+                    android:background="@color/track" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/binding_title"
-                android:textColor="@android:color/white"
-                android:textSize="44sp"
-                android:textStyle="bold" />
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/Words.Small"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="16dp"
+                    android:text="@string/binding_check_code" />
+
+                <TextView
+                    android:id="@+id/binding_code"
+                    style="@style/Words.Code"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
 
             <TextView
-                android:layout_width="wrap_content"
+                style="@style/Words.Small"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="@string/binding_check_code"
-                android:textColor="#DDFFFFFF"
-                android:textSize="22sp" />
-
-            <TextView
-                android:id="@+id/binding_code"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="@android:color/white"
-                android:textSize="64sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/binding_help"
-                android:textColor="#DDFFFFFF"
-                android:textSize="22sp" />
+                android:layout_marginTop="6dp"
+                android:text="@string/binding_help" />
         </LinearLayout>
-    </LinearLayout>
+    </FrameLayout>
 
-    <ScrollView
+    <!-- Around the same centre as the figure of the prompt. -->
+    <io.github.bitterorange.livelauncher.ui.figure.HoldRingView
+        android:id="@+id/hold_ring"
+        android:layout_width="60dp"
+        android:layout_height="60dp"
+        android:layout_gravity="center"
+        android:translationY="@dimen/prompt_figure_drop" />
+
+    <io.github.bitterorange.livelauncher.ui.MenuView
         android:id="@+id/maintenance"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#EE101418"
-        android:fillViewport="true"
+        android:alpha="0"
+        android:background="@color/bg"
+        android:focusable="false"
+        android:overScrollMode="never"
+        android:scrollbars="none"
         android:visibility="gone">
 
         <LinearLayout
-            android:id="@+id/maintenance_content"
+            android:id="@+id/maintenance_page"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingHorizontal="64dp"
-            android:paddingVertical="36dp" />
-    </ScrollView>
+            android:baselineAligned="false"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="horizontal"
+            android:paddingVertical="32dp"
+            android:paddingStart="64dp"
+            android:paddingEnd="@dimen/safe_x">
+
+            <LinearLayout
+                android:id="@+id/maintenance_content"
+                android:layout_width="296dp"
+                android:layout_height="wrap_content"
+                android:clipChildren="false"
+                android:orientation="vertical" />
+
+            <LinearLayout
+                android:id="@+id/maintenance_text"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="40dp"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingTop="4dp" />
+        </LinearLayout>
+    </io.github.bitterorange.livelauncher.ui.MenuView>
 </FrameLayout>

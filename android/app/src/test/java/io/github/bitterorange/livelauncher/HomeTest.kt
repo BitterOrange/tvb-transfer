@@ -1,23 +1,40 @@
 package io.github.bitterorange.livelauncher
 
+import android.net.Network
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Looper
 import io.github.bitterorange.livelauncher.adb.ShellResult
+import io.github.bitterorange.livelauncher.home.HomeSetup
 import io.github.bitterorange.livelauncher.home.HomeSwitch
 import io.github.bitterorange.livelauncher.home.PhonePage
 import io.github.bitterorange.livelauncher.home.PhoneRequest
 import io.github.bitterorange.livelauncher.home.SwitchException
 import io.github.bitterorange.livelauncher.home.SwitchProblem
+import java.io.File
 import java.io.IOException
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 
 private const val APP = "io.github.bitterorange.livelauncher"
 private const val AUDIO = "com.google.android.audioproxy"
@@ -223,5 +240,116 @@ class PhonePageTest {
         val usable = { text: String -> PhonePage.isUsable(InetAddress.getByName(text)) }
         assertTrue(usable("192.168.1.10") && usable("10.0.0.2") && usable("172.16.0.2"))
         assertFalse(usable("203.0.113.5") || usable("100.64.0.1") || usable("127.0.0.1") || usable("169.254.1.1") || usable("fd00::1"))
+    }
+}
+
+class PhonePageSourceTest {
+    private val source = File("src/main/res/raw/phone_page.html").readText()
+
+    @Test
+    fun hasTheTwoCommandsAndNothingElseToFill() {
+        assertEquals(listOf("{{DISABLE}}", "{{RESTORE}}"), Regex("\\{\\{.*?\\}\\}").findAll(source).map { it.value }.toList())
+        assertEquals(2, source.split("{{").size - 1)
+    }
+
+    /** The phone may have no other connection, and the page asks in itself instead of with confirm(). */
+    @Test
+    fun needsNothingElse() {
+        for (text in listOf("src=", "href=", "http://", "https://", "url(", "@import", "confirm(", "alert(")) assertFalse(text, text in source)
+    }
+
+    @Test
+    fun theScriptFindsEveryElement() {
+        val ids = Regex("""\bid="(\w+)"""").findAll(source).map { it.groupValues[1] }.toList()
+        assertEquals(ids.distinct(), ids)
+        val used = Regex("""\$\('(\w+)'\)|data-copy="(\w+)"""").findAll(source).map { it.groupValues[1] + it.groupValues[2] }.toSet()
+        assertEquals(emptySet<String>(), used - ids.toSet())
+        assertTrue(used.containsAll(listOf("state", "text", "lost", "pair", "choose", "sure", "yes", "no", "c1", "c2")))
+    }
+}
+
+/** Announces one pairing port of this device, if there is one. */
+@Implements(NsdManager::class)
+class ShadowPairingPort {
+    @Implementation
+    fun discoverServices(type: String, protocol: Int, network: Network?, executor: Executor, listener: NsdManager.DiscoveryListener) {
+        if (port != 0 && "pairing" in type) listener.onServiceFound(NsdServiceInfo().apply { serviceName = "adb" })
+    }
+
+    @Implementation
+    fun registerServiceInfoCallback(info: NsdServiceInfo, executor: Executor, callback: NsdManager.ServiceInfoCallback) {
+        info.hostAddresses = listOf(InetAddress.getLoopbackAddress())
+        info.port = port
+        callback.onServiceUpdated(info)
+    }
+
+    companion object {
+        var port = 0
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(shadows = [ShadowPairingPort::class])
+class HomeSetupTest {
+    private val app = RuntimeEnvironment.getApplication()
+
+    private fun visit(action: (HomeSetup) -> Unit) {
+        var ended = false
+        val setup = HomeSetup(app, { InetAddress.getLoopbackAddress() }, { true }, { ended = true })
+        try {
+            action(setup)
+        } finally {
+            setup.finishSoon()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2))
+            ShadowPairingPort.port = 0
+        }
+        assertTrue(ended)
+    }
+
+    private fun HomeSetup.ask(path: String, body: String? = null) = (URL(url + path).openConnection() as HttpURLConnection).run {
+        if (body != null) {
+            doOutput = true
+            outputStream.use { it.write(body.toByteArray()) }
+        }
+        inputStream.reader().readText()
+    }
+
+    private fun HomeSetup.expect(step: String, busy: Boolean, kind: String, text: String, answer: String = ask("status")) {
+        val state = JSONObject(answer)
+        assertEquals(setOf("step", "busy", "risk", "kind", "text"), state.keys().asSequence().toSet())
+        assertEquals(listOf(step, busy, false, kind, text), listOf("step", "busy", "risk", "kind", "text").map(state::get))
+        assertEquals(busy, isBusy)
+    }
+
+    private fun HomeSetup.await() {
+        for (i in 1..200) if (isBusy) Thread.sleep(50)
+    }
+
+    @Test
+    fun fillsInThePage() = visit {
+        val page = it.ask("")
+        assertFalse("{{" in page)
+        assertTrue(">${HomeSwitch.DISABLE_COMMAND}</textarea>" in page && ">${HomeSwitch.RESTORE_COMMAND}</textarea>" in page)
+    }
+
+    @Test
+    fun waitingIsNotAFailure() = visit {
+        it.expect("pair", false, "info", app.getString(R.string.home_waiting))
+        it.expect("pair", false, "info", app.getString(R.string.home_waiting), it.ask("pair", "code=12345"))
+        it.expect("pair", false, "info", app.getString(R.string.home_waiting), it.ask("disable", ""))
+        it.expect("pair", true, "info", app.getString(R.string.home_pairing), it.ask("pair", "code=012345"))
+        it.await()
+        it.expect("pair", false, "info", app.getString(R.string.home_waiting))
+    }
+
+    @Test
+    fun aFailureIsMarkedUntilTheNextAttempt() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { ShadowPairingPort.port = it.localPort }
+        visit {
+            it.expect("pair", false, "info", app.getString(R.string.home_code))
+            it.ask("pair", "code=012345")
+            it.await()
+            it.expect("pair", false, "fail", app.getString(R.string.home_pair_failed, "ConnectException"))
+        }
     }
 }

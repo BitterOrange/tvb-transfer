@@ -21,7 +21,7 @@ class HomeSetupService : Service() {
         val title = getString(R.string.home_notification)
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, title, NotificationManager.IMPORTANCE_LOW))
-        val notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.mipmap.ic_launcher).setContentTitle(title).build()
+        val notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_stat_mark).setContentTitle(title).build()
         startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         started = this
         if (!wanted) stopSelf()

@@ -10,6 +10,11 @@ on:
         description: Minutes of continuous playback (at most 300)
         type: number
         default: 70
+      suite:
+        description: Which suite to run
+        type: choice
+        options: [All, Home, Recovery, Quality, Wireless Debugging, Soak]
+        default: All
   push:
     branches-ignore: [main]
     paths:
@@ -20,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: emulator-${{ github.ref }}
+  group: emulator-${{ github.ref }}-${{ inputs.suite && inputs.suite != 'All' && github.run_id || 'All' }}
   cancel-in-progress: true
 
 defaults:
@@ -35,13 +40,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { title: Home, suite: home }
-          - { title: Recovery, suite: recovery }
-          - { title: Quality, suite: quality }
-          - { title: Wireless Debugging, suite: wireless }
-          - { title: Soak, suite: soak }
+        title: ${{ fromJSON(inputs.suite && inputs.suite != 'All' && format('["{0}"]', inputs.suite) || '["Home", "Recovery", "Quality", "Wireless Debugging", "Soak"]') }}
     steps:
+      - name: Name the suite
+        env:
+          TITLE: ${{ matrix.title }}
+        run: |
+          suite=${TITLE,,}
+          echo "SUITE=${suite%% *}" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -65,7 +71,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           image="system-images;android-34;google-tv;x86"
           # The player never chooses more lines than the screen has.
-          device=${{ matrix.suite == 'quality' && 'tv_1080p' || 'tv_720p' }}
+          device=${{ matrix.title == 'Quality' && 'tv_1080p' || 'tv_720p' }}
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
           (set +o pipefail; yes | "$tools/sdkmanager" --install emulator "$image" > /dev/null)
           echo no | "$tools/avdmanager" create avd -n e2e -k "$image" --device "$device"
@@ -74,15 +80,15 @@ jobs:
           printf 'hw.ramSize=3072\nhw.cpu.ncore=4\n' >> "$config"
           command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
       - name: Build the relay, the test media and the app
-        run: android/e2e/prepare.sh "$RUNNER_TEMP/e2e" "${{ matrix.suite }}"
+        run: android/e2e/prepare.sh "$RUNNER_TEMP/e2e" "$SUITE"
       - name: Test
         env:
           SOAK_MINUTES: ${{ inputs.soak_minutes || 70 }}
-        run: python3 android/e2e/run.py "$RUNNER_TEMP/e2e" "${{ matrix.suite }}" "$SOAK_MINUTES"
+        run: python3 android/e2e/run.py "$RUNNER_TEMP/e2e" "$SUITE" "$SOAK_MINUTES"
       # Screenshots and logs only. The app of this test is never uploaded.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: emulator-${{ matrix.suite }}
+          name: emulator-${{ env.SUITE }}
           path: ${{ runner.temp }}/e2e/out
           retention-days: 7

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The layout of android/design, for a picture of 960 × 540 dp. -->
+<resources>
+    <dimen name="safe_x">48dp</dimen>
+    <dimen name="safe_y">27dp</dimen>
+    <dimen name="prompt_figure">96dp</dimen>
+    <!-- The figure hangs this far below the centre, where the start window shows its mark. -->
+    <dimen name="prompt_figure_drop">30dp</dimen>
+    <dimen name="prompt_title_above_centre">38dp</dimen>
+    <dimen name="prompt_detail_below_centre">98dp</dimen>
+</resources>
