@@ -721,17 +721,18 @@ def open_pairing():
         if "Allow" in texts():
             choose("Always allow on this network")
             choose("Allow")
-    for _ in range(4):  # The list may still move, so that a tap misses.
+    for attempt in range(4):
+        if attempt:
+            # The settings of this system sometimes ignore the entry right after the
+            # switch was turned on, also without the app. A new visit helps.
+            log("no pairing window, opening the page again")
+            sh("input keyevent 4")
+            time.sleep(3)
+            choose("Wireless debugging", scrolls=8, limit=90)
         choose("Pair device with pairing code")
         time.sleep(4)
         if code := next((text for text in texts() if re.fullmatch(r"\d{6}", text)), None):
             return code
-    log(f"no pairing code, in front: {focus()}")
-    report("logcat.txt", r"(?i)adbdebugging|adbd|pairing|tv\.settings|inputdispatcher", 120)
-    sh(f"am force-stop {APP}")
-    choose("Pair device with pairing code")
-    shot("wireless-without-app", step=2)
-    log(f"without the app: {list(texts())}")
     raise AssertionError(f"no pairing code: {list(texts())}")
 
 
