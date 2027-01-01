@@ -76,10 +76,13 @@
     <string name="audio_none">开始播放后才能选择音轨</string>
     <string name="audio_selected">✓ %1$s</string>
 
-    <string name="display_loader_orbit">加载动画：月行</string>
-    <string name="display_loader_tide">加载动画：潮线</string>
-    <string name="display_loader_phase">加载动画：盈亏</string>
-    <string name="display_loader_random">加载动画：每次随机</string>
-    <string name="display_copy_default">文字：默认版</string>
-    <string name="display_copy_elder">文字：长者版</string>
+    <string name="display_loader">加载动画</string>
+    <string name="display_loader_orbit">月行</string>
+    <string name="display_loader_tide">潮线</string>
+    <string name="display_loader_phase">盈亏</string>
+    <string name="display_loader_random">随机</string>
+    <string name="display_copy">文本风格</string>
+    <string name="display_copy_default">默认</string>
+    <string name="display_copy_elder">长者</string>
+    <string name="display_preview">预览</string>
 </resources>

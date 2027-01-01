@@ -30,11 +30,11 @@ class LoaderView @JvmOverloads constructor(context: Context, attrs: AttributeSet
     private val waveMeasure = PathMeasure(wave, false)
     private val part = Path()
 
-    /** Setting another one is for the time between two waits, see [LoaderModel.use]. */
+    /** During a wait, only a person may exchange it. See [LoaderModel.use]. */
     var loader: Loader
         get() = model.loader
         set(value) {
-            model.use(value)
+            model.use(value, clock())
             invalidate()
         }
 

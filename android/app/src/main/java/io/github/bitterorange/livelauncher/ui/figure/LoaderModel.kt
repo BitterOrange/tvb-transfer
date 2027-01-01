@@ -104,11 +104,14 @@ class LoaderModel {
         left = null
     }
 
-    /** Not during a wait: another loader starts from its still form. */
-    fun use(loader: Loader) {
+    /** Another loader goes on with the same wait, but its loop starts from the beginning. */
+    fun use(loader: Loader, now: Long) {
         if (loader == this.loader) return
-        rest()
         this.loader = loader
+        blend = null
+        home = 0.0
+        loopCycle = 0.0
+        loopStart = now
     }
 
     fun shape(now: Long, animated: Boolean): Shape {

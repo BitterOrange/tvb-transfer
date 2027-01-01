@@ -25,6 +25,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.bitterorange.livelauncher.player.PlaybackController
 import io.github.bitterorange.livelauncher.player.PlaybackStatus
 import io.github.bitterorange.livelauncher.ui.MenuButton
+import io.github.bitterorange.livelauncher.ui.MenuTile
 import io.github.bitterorange.livelauncher.ui.MenuView
 import io.github.bitterorange.livelauncher.ui.fitAddress
 import io.github.bitterorange.livelauncher.ui.figure.HoldRingView
@@ -136,14 +137,21 @@ class MenuTest {
         /** Every button can be reached, and is then all there, with the title above the first one. */
         fun walk() {
             val all = menu.buttons
+            val first = { repeat(all.size) { key(left) } } // Options stand side by side.
             repeat(all.size) { key(up) }
+            first()
             pass(200)
             for ((i, button) in all.withIndex()) {
                 assertTrue(button.isFocused)
                 pass(200)
                 assertOnScreen(button)
                 if (i == 0) assertEquals("the title", 64, placeOf(column.getChildAt(0)).top)
-                key(down)
+                if (button is MenuTile && all.getOrNull(i + 1)?.parent === button.parent) {
+                    key(right)
+                } else {
+                    key(down)
+                    first()
+                }
             }
         }
     }
@@ -526,39 +534,102 @@ class MenuTest {
         assertNull(app.state.audio)
     }
 
+    private val names = listOf("月行", "潮线", "盈亏", "随机", "默认", "长者", "返回")
+    private val Screen.at get() = names[menu.buttons.indexOf(focused)]
+    private val Screen.chosen get() = menu.buttons.filter { it.chosen }.map { it.text.toString() }
+    private val Screen.preview get() = words.all().filterIsInstance<LoaderView>().single()
+
     @Test
     fun theDisplayPageChangesAndShowsTheLook() {
         app.animated = true
         app.state.loader = LoaderChoice.PHASE
         val screen = Screen().apply { open() }
         screen.choose(R.string.maintenance_display)
-        val names = listOf("加载动画：月行", "加载动画：潮线", "加载动画：盈亏", "加载动画：每次随机", "文字：默认版", "文字：长者版", "返回")
-        fun marked(vararg marks: Int) = names.mapIndexed { i, name -> if (i in marks) "✓ $name" else name }
-        assertEquals(marked(2, 4), screen.labels)
-        assertEquals(2, screen.menu.buttons.indexOf(screen.focused))
-        val preview = screen.words.getChildAt(0) as LoaderView
+        assertEquals(names, screen.labels)
+        assertEquals(listOf("盈亏", "默认"), screen.chosen)
+        assertEquals("盈亏", screen.at)
+        val preview = screen.preview
         assertTrue(preview.loader == Loader.PHASE && preview.isRunning)
-        assertEquals(app.getString(R.string.failure_server), screen.text)
-        screen.key(up, ok)
-        assertEquals(marked(1, 4), screen.labels)
+        assertEquals("预览\n" + app.getString(R.string.failure_server), screen.text)
+        screen.key(left, ok)
+        assertEquals(listOf("潮线", "默认"), screen.chosen)
         assertEquals(Loader.TIDE, preview.loader)
         assertEquals(LoaderChoice.TIDE, app.state.loader)
-        screen.key(down, down, ok)
+        screen.key(right, right)
+        repeat(20) {
+            val last = preview.loader
+            screen.key(ok)
+            assertTrue("a new one each time", preview.loader != last)
+        }
         assertEquals(LoaderChoice.RANDOM, app.state.loader)
-        assertEquals(Loader.ORBIT, preview.loader)
-        screen.key(down, down, ok)
-        assertEquals(marked(3, 5), screen.labels)
-        assertEquals(5, screen.menu.buttons.indexOf(screen.focused))
+        val last = preview.loader
+        screen.key(down, right, ok)
+        assertEquals(listOf("随机", "长者"), screen.chosen)
+        assertEquals("长者", screen.at)
         assertTrue(app.state.elderCopy)
-        assertEquals(app.getString(R.string.failure_server_elder), screen.text)
+        assertEquals("预览\n" + app.getString(R.string.failure_server_elder), screen.text)
+        assertEquals("only the sentence has changed", last, preview.loader)
         assertEquals(
             "the screen below follows at once",
             app.getString(R.string.binding_title_elder),
             screen.activity.findViewById<TextView>(R.id.binding_title).text.toString(),
         )
-        assertTrue(screen.page.height <= 1080)
         screen.back()
         assertFalse(preview.isAttachedToWindow)
+    }
+
+    @Test
+    fun theArrowsGoThroughTheRowsWithoutChangingAnything() {
+        app.state.loader = LoaderChoice.TIDE
+        app.state.elderCopy = true
+        val screen = Screen().apply { open() }
+        screen.choose(R.string.maintenance_display)
+        fun expect(place: String, vararg keys: Int) {
+            screen.key(*keys)
+            assertEquals(place, screen.at)
+        }
+        expect("潮线")
+        expect("月行", left)
+        expect("月行", left, up)
+        expect("长者", down)
+        expect("长者", right)
+        expect("默认", left)
+        expect("返回", down)
+        expect("返回", left, right, down)
+        expect("长者", up)
+        expect("潮线", up)
+        expect("随机", right, right, right)
+        expect("长者", down)
+        assertEquals(listOf("潮线", "长者"), screen.chosen)
+        assertEquals(LoaderChoice.TIDE, app.state.loader)
+        for (away in listOf(left, up)) {
+            screen.press(ok)
+            screen.press(away)
+            screen.release(ok)
+        }
+        assertEquals("a held OK was taken back", listOf("潮线", "长者"), screen.chosen)
+    }
+
+    /** The places of android/design, in pixels. */
+    @Test
+    fun theDisplayPageHasThePlacesOfTheDesign() {
+        val screen = Screen().apply { open() }
+        screen.choose(R.string.maintenance_display)
+        fun near(left: Int, top: Int, width: Int, height: Int, view: View) {
+            val place = screen.placeOf(view)
+            val expected = listOf(left, top, width, height)
+            val actual = listOf(place.left, place.top, place.width(), place.height())
+            assertTrue("$expected, was $actual", expected.zip(actual).all { (a, b) -> kotlin.math.abs(a - b) <= 4 })
+        }
+        val tiles = screen.menu.buttons
+        for (i in 0..3) near(128 + 232 * i, 266, 208, 191, tiles[i])
+        for (i in 0..1) near(128 + 232 * i, 565, 208, 191, tiles[4 + i])
+        near(128, 789, 592, 112, tiles[6])
+        near(1112, 191, 712, 566, screen.words.getChildAt(0))
+        near(1372, 344, 192, 192, screen.preview)
+        // The next page has its usual shape again.
+        screen.back()
+        near(128, 190, 592, 104, screen.menu.buttons[0])
     }
 
     /** What the system answers to "who is the home screen?". */
@@ -630,7 +701,7 @@ class MenuTest {
     fun withoutAnimationsNothingIsOnItsWay() {
         val screen = Screen().apply { open() }
         screen.choose(R.string.maintenance_display)
-        assertFalse(with(screen) { (words.getChildAt(0) as LoaderView).isRunning })
+        assertFalse(screen.preview.isRunning)
         for (button in screen.menu.buttons) assertEquals(if (button.isFocused) 1.03f else 1f, button.scaleX)
         assertEquals(1f, screen.page.alpha)
         screen.activity.closeMaintenance()

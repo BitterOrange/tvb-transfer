@@ -68,6 +68,11 @@ class PromptLayer(
         }
     }
 
+    /** Somebody chose a loader in the menu, and the one below it follows at once. A random one waits for the next wait. */
+    fun onLoaderChosen() {
+        loaderChoice().loader?.let { loader.loader = it }
+    }
+
     private fun render(booting: Boolean = false) {
         val animated = animationsEnabled()
         val gone = prompt.key == null

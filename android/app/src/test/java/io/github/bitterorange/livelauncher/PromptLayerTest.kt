@@ -389,6 +389,27 @@ class PromptLayerTest {
     }
 
     @Test
+    fun aLoaderFromTheMenuGoesOnWithTheWait() {
+        val screen = Screen(animated = true)
+        screen.choice = LoaderChoice.ORBIT
+        screen.show(playing, waiting(20))
+        pass(1_000)
+        screen.show(waiting(10))
+        pass(1_000)
+        screen.choice = LoaderChoice.RANDOM
+        screen.layer.onLoaderChosen()
+        assertEquals("only for the next wait", Loader.ORBIT, screen.loader.loader)
+        screen.choice = LoaderChoice.TIDE
+        screen.layer.onLoaderChosen()
+        assertEquals(Loader.TIDE, screen.loader.loader)
+        assertTrue(screen.loader.isVisible)
+        pass(50)
+        assertFalse("it stands at the time left", screen.loader.isRunning)
+        screen.show(waiting(9))
+        assertTrue(screen.loader.isRunning)
+    }
+
+    @Test
     fun theBindingScreenComesAndGoesAboveTheNextPrompt() {
         val screen = Screen(animated = true)
         val layer = screen.view<View>(R.id.binding)

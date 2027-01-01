@@ -99,10 +99,10 @@ Windows PowerShell：
 | `player/` | 唯一的播放器与恢复控制器（也决定用令牌、旧密码还是显示绑定画面）、错误分类、重试间隔、音轨选择、每种分辨率使用新解码器的 `VideoRenderers` |
 | `adb/` | 与本机无线调试配对和通信的最小实现（SPAKE2、TLS、adb 协议、端口发现），只连接 `127.0.0.1` |
 | `home/` | "设为默认桌面"：临时手机页面 `PhonePage`、流程 `HomeSetup`、固定命令与失败恢复 `HomeSwitch`、保持页面可用的前台服务；`DefaultHome` 判断本 app 是否为默认桌面。页面原文是 `res/raw/phone_page.html` |
-| `recovery/` | 崩溃记录、崩溃循环检测（安全模式）、小型状态存储（包括加载动画和文字版本的选择） |
+| `recovery/` | 崩溃记录、崩溃循环检测（安全模式）、小型状态存储（包括加载动画和文本风格的选择） |
 | `ui/` 提示层 | `PromptModel` 决定显示什么、何时显示（不依赖 Android，只有信号和毫秒）；`PromptLayer`、`PromptLine` 负责画出来；`Copy` 选择默认版或长者版的文字（`strings.xml`、`strings_elder.xml`）；`Motion` 是动效表 |
 | `ui/` 绑定画面 | `BindingScreen`、二维码 `BindingCard` |
-| `ui/` 维护页 | 隐藏按键序列 `HiddenSequence`、各页内容 `MaintenancePanel`、两栏框架与滚动 `MenuView`、`MenuButton`、带小加载动画的状态行 `StatusRow`、诊断文字 `Diagnostics` |
+| `ui/` 维护页 | 隐藏按键序列 `HiddenSequence`、各页内容 `MaintenancePanel`、两栏框架与滚动 `MenuView`、`MenuButton`、选项方块 `MenuTile`、带小加载动画的状态行 `StatusRow`、诊断文字 `Diagnostics` |
 | `ui/` 视频 | 切换清晰度时的淡入过渡 `QualityFade` |
 | `ui/figure/` | 自绘的图形：三种加载动画（`Loader` 是形状，`LoaderModel` 是时间，`LoaderView` 负责绘制）、圆点 `DotView`、长按圆环 `HoldRingView`、`MiniLoaderView`，共用 `FigureView` 和 `Easing` |
 

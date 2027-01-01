@@ -98,7 +98,7 @@
 | `issue-renew-cert.ps1` / `issue-renew-cert.sh` | 旧的续期方式（外部 lego + 计划任务），保留用于删除旧任务和备用 |
 | `deploy/systemd/tvb-transfer-renew.{service,timer}` | Linux 续期 timer 模板（由 `.sh --mode schedule` 渲染） |
 | `android/` | Google TV 桌面客户端"直播桌面"（Kotlin + Media3），结构见 [android/README.md](android/README.md)；不进入 Go 发布包 |
-| `android/design/` | 界面和动效的规格：浏览器里可以操作的原型 `index.html`，说明及 app 与原型的差异 `DESIGN.md`，电视横幅的生成工具 `Banner.java`；已在 app 和两个手机页面中实现（维护页「显示」的新版式除外），不进入任何构建 |
+| `android/design/` | 界面和动效的规格：浏览器里可以操作的原型 `index.html`，说明及 app 与原型的差异 `DESIGN.md`，电视横幅的生成工具 `Banner.java`；已在 app 和两个手机页面中实现，不进入任何构建 |
 | `.github/workflows/ci.yml` | PR 与 `main` 的检查、测试和构建；同时被发版流程复用 |
 | `.github/workflows/release.yml` | 在 `main` 上手动运行并填写版本号：签名 TV app 和校验值列表，创建 `vX.Y.Z` 标签，把服务端发布到 GitHub Release；TV app 加密后只作为运行产物保留 14 天 |
 | `.github/workflows/emulator.yml`、`android/e2e/` | 在带硬件加速的 Google TV 模拟器上，用真实服务端和合成测试流做 TV app 端到端测试 |
@@ -217,18 +217,18 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 
 > **状态：代码已实现（`android/`，应用名"直播桌面 Live Launcher"，包名 `io.github.bitterorange.livelauncher`），绑定登录和新界面已在 Google TV 模拟器（Android 14）上通过全部五组测试（home、recovery、quality、wireless、soak）。等待真机验收。** 部署步骤和真机检查表见 README"Google TV 桌面客户端（直播桌面）"，构建、签名和代码结构见 [android/README.md](android/README.md)。
 
-界面和动效按 `android/design/` 的规格实现（见 [android/design/DESIGN.md](android/design/DESIGN.md)，其中列出了 app 有意与原型不同的地方）。改动提示画面、绑定画面、维护菜单或两个手机页面时以它为准，并保持原型里的文案与 `strings.xml`、`strings_elder.xml`、`bind.html`、`phone_page.html` 一致；新的差异写进 DESIGN.md 的表。原型里维护页「显示」的新版式（加载动画和文本风格各是一行选项方块）还没有实现到 app，两边现在的样子和实现时要一起改的地方也列在 DESIGN.md 里。
+界面和动效按 `android/design/` 的规格实现（见 [android/design/DESIGN.md](android/design/DESIGN.md)，其中列出了 app 有意与原型不同的地方）。改动提示画面、绑定画面、维护菜单或两个手机页面时以它为准，并保持原型里的文案与 `strings.xml`、`strings_elder.xml`、`bind.html`、`phone_page.html` 一致；新的差异写进 DESIGN.md 的表。
 
 界面必须保持的规则：
 
-- **一次等待一个加载动画**：从卡住或失败开始，到画面恢复为止，只用一个 `LoaderView`，不重新开始，也不换形状；随机选择只在新的等待开始时进行。遮罩在一次等待里只加深，不变浅。需要家人处理的画面不转圈。
+- **一次等待一个加载动画**：从卡住或失败开始，到画面恢复为止，只用一个 `LoaderView`，不重新开始，也不换形状（在维护页选了另一种时除外，立即换上）；随机选择只在新的等待开始时进行。遮罩在一次等待里只加深，不变浅。需要家人处理的画面不转圈。
 - **提示逻辑集中在 `ui/PromptModel.kt`**，它不依赖 Android，只有信号和单调时间；`PromptLayer` 只负责画。不要在 `MainActivity` 里再加计时和文案判断。
 - **`PlaybackController.stalledSince`** 是播放中开始缓冲的时刻，界面据此在 1.5 秒后变暗、4 秒后出字。`PlaybackStatus.Playing` 保持不变，直到看门狗或错误改变它；不要为了界面改动 `PlaybackStatus` 的形状。
 - **关闭动画**：所有会动的东西都先问 `App.animationsEnabled()`（测试中默认关闭）；关闭时每个画面仍然完整。唯一的例外是 `QualityFade`，它由系统的动画开关直接结束。
 - **持续的动画只在 `onDraw` 里画**，用 `invalidate` 推进，不每帧调用 View 的属性，不产生无障碍事件；否则 `uiautomator dump` 等不到空闲，模拟器测试读不到屏幕。
 - **`@id/message`、`@id/binding`、`@id/maintenance`** 在各自淡出结束时变为 `GONE`；画面恢复的同一刻就开始淡出，视频不等动画。播放时提示层没有任何东西可见或在运行；唯一的例外是绑定成功的那句话，至少停留 3 秒。
 - **模拟器测试的 `is_playing()`** 同时要求：画面没有被压暗、中间以外的多处在动、`message` 不可见。加载动画、倒计时和长按圆环必须留在屏幕中央 320×320 dp 以内；改动遮罩深度、提示的位置、这些 id 或测试片源 `testsrc2` 时，同步检查 `android/e2e/run.py`。
-- **设置**：加载动画（默认月行）和文字版本（默认版）存在 `AppState`，由维护页的"显示"修改，立即生效；不认识的值按默认处理，不做成构建参数。长者版只覆盖 `strings_elder.xml` 中列出的句子，对应关系在 `Copy.kt`。
+- **设置**：加载动画（默认月行）和文本风格（默认版）存在 `AppState`，由维护页的"显示"修改，立即生效；不认识的值按默认处理，不做成构建参数。长者版只覆盖 `strings_elder.xml` 中列出的句子，对应关系在 `Copy.kt`。
 - **退出直播桌面**：只在本 app 不是默认桌面时显示，查询失败时按默认桌面处理；有序退出不计入崩溃次数。
 - **手机页面的状态**带有 `kind`（`info` / `ok` / `fail`），页面据此区分样式；`step`、`busy`、`risk`、`text` 的含义不变，模拟器测试依赖它们。
 
