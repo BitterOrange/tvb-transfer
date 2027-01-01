@@ -65,28 +65,63 @@ def screen():
     return width, height, raw[len(raw) - width * height * 4 :]
 
 
-def frame():
-    """Samples the screen: a list of (r, g, b)."""
-    pixels = screen()[2]
-    return [pixels[i : i + 3] for i in range(0, len(pixels), 97 * 4)]
+def crop(whole, *dp):
+    """A part of a screen of 960 x 540 dp: rows of three bytes for each pixel."""
+    width, _, pixels = whole
+    left, top, right, bottom = (round(each * width / 960) for each in dp)
+    return [b"".join(pixels[i : i + 3] for i in range((y * width + left) * 4, (y * width + right) * 4, 4)) for y in range(top, bottom)]
+
+
+COLUMNS, ROWS = 8, 6
+
+
+def samples():
+    """Samples the screen outside its middle: a list of ((column, row), colour).
+
+    The loader, the countdown and the ring of the long press all stay within the middle
+    320 x 320 dp. The 16 cells that hold it are left out, so nothing there counts as video.
+    """
+    width, height, pixels = screen()
+    found = []
+    for i in range(0, width * height, 97):
+        cell = i % width * COLUMNS // width, i // width * ROWS // height
+        if not (2 <= cell[0] <= 5 and 1 <= cell[1] <= 4):
+            found.append((cell, pixels[i * 4 : i * 4 + 3]))
+    return found
 
 
 def picture():
-    """Mean brightness, and the share of samples that change within two seconds."""
-    before = frame()
+    """Two screens, two seconds apart: the share of samples in full colour in the duller
+    one, and the number of cells, of 32, in which the picture changed."""
+    before = samples()
     time.sleep(2)
-    after = frame()
-    mean = sum(map(sum, after)) / len(after) / 3
-    changed = sum(max(abs(a - b) for a, b in zip(x, y)) > 24 for x, y in zip(before, after))
-    return mean, changed / len(after)
+    after = samples()
+    vivid = min(sum(max(colour) >= 200 for _, colour in each) / len(each) for each in (before, after))
+    total, changed = {}, {}
+    for (cell, x), (_, y) in zip(before, after):
+        total[cell] = total.get(cell, 0) + 1
+        changed[cell] = changed.get(cell, 0) + (max(abs(a - b) for a, b in zip(x, y)) > 24)
+    return round(vivid, 3), sum(changed[cell] >= 0.02 * total[cell] for cell in total)
+
+
+def visible(name):
+    # Reading the screen with uiautomator adds an "aid=..." behind the name.
+    lines = re.findall(rf".*app:id/{name}[ }}].*", sh(f"dumpsys activity {APP}/.MainActivity"))
+    return any(re.search(r"\{\S+ V", line) for line in lines)
 
 
 def is_playing():
-    # Messages are white text on black, so they stay far below this brightness.
+    # The test picture consists of full colours, and every veil over it takes them away:
+    # under the lightest one no channel is above 109. A frozen picture has the colours
+    # but does not move. What turns or counts down in the middle is not looked at.
+    # Measured: playing at least 0.82 and 11 cells, a change of words at most 0.01 and 3.
     if APP not in focus():
+        log("picture: another app is in front")
         return False
-    mean, changed = picture()
-    return mean > 40 and changed > 0.003
+    vivid, moving = picture()
+    prompt = visible("message")
+    log(f"picture: {vivid} in full colour, {moving} cells move{', below a prompt' if prompt else ''}")
+    return vivid >= 0.5 and moving >= 6 and not prompt
 
 
 def shot(name, step=4):
@@ -94,13 +129,16 @@ def shot(name, step=4):
     with open(f"{OUT}/{name}.png", "wb") as file:
         file.write(adb("exec-out", "screencap", "-p"))
     width, height, pixels = screen()
-    rows = b"".join(
-        b"\0" + b"".join(pixels[i : i + 3] for i in range(y * width * 4, (y + 1) * width * 4 - 3, step * 4))
-        for y in range(0, height, step))
-    size = (-(-width // step), -(-height // step))
+    print_image(name, [
+        b"".join(pixels[i : i + 3] for i in range(y * width * 4, (y + 1) * width * 4 - 3, step * 4))
+        for y in range(0, height, step)])
+
+
+def print_image(name, rows):
+    """Puts a picture into the log: rows of three bytes for each pixel."""
     chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", *size, 8, 2, 0, 0, 0))
-    png += chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(rows[0]) // 3, len(rows), 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(b"".join(b"\0" + row for row in rows), 9)) + chunk(b"IEND", b"")
     print(f"::group::Thumbnail\nimage {name} {base64.b64encode(png).decode()}\n::endgroup::", flush=True)
 
 
@@ -110,7 +148,7 @@ def wait_playing(limit, since=None):
         if is_playing():
             return round(time.time() - start)
         time.sleep(1)
-    raise AssertionError(f"no moving picture after {limit} s: focus={focus()!r}, picture={picture()}, pid={pid()!r}")
+    raise AssertionError(f"no moving picture after {limit} s: focus={focus()!r}, picture={picture()}, prompt={visible('message')}, pid={pid()!r}")
 
 
 def survive():
@@ -349,9 +387,7 @@ def system_settings():
 
 
 def maintenance_visible():
-    # Reading the screen with uiautomator adds an "aid=..." behind the name.
-    lines = re.findall(r".*app:id/maintenance[ }].*", sh(f"dumpsys activity {APP}/.MainActivity"))
-    return any(re.search(r"\{\S+ V", line) for line in lines)
+    return visible("maintenance")
 
 
 def open_maintenance():
@@ -375,12 +411,99 @@ def maintenance_page():
     shot("home-maintenance")
     choose("绑定电视")
     shot("home-binding")
-    assert shows(provision()["check_code"]), f"no check code on the page: {list(texts())}"
+    code = provision()["check_code"]
+    wait_text(f"{code[:3]} {code[3:]}")
     sh("input keyevent 3")
     time.sleep(2)
     assert not maintenance_visible(), "HOME did not close the page"
     wait_playing(20)
     return "opened by the hidden sequence, shows the check code, closed by HOME"
+
+
+def pick(option, *results):
+    """Chooses on the page of the display, and waits for what has to be there then."""
+    # Only keys postpone the closing of the page. Nothing lies to the left. The
+    # first key after a tap is used up by leaving the touch mode.
+    sh("input keyevent 21 21")
+    choose(f"(✓ )?{option}")
+    for text in results:
+        wait_text(text)
+
+
+def preview_of_phases():
+    """Eight pictures of the moon, spread evenly over its period. Returns their lit pixels."""
+    sh("input keyevent 21")
+    step, start, frames = 6.4 / 8, time.time(), {}
+    for i in range(8):
+        # Three steps at a time, because a screenshot may take longer than one.
+        time.sleep(max(0, start + 3 * step * i - time.time()))
+        frames[3 * i % 8] = screen()
+    parts = [crop(each, 600, 126, 712, 234) for _, each in sorted(frames.items())]
+    print_image("home-display-phases", [b"".join(rows) for rows in zip(*parts)])
+    return [sum(min(row[i : i + 3]) > 200 for row in part for i in range(0, len(row), 3)) for part in parts]
+
+
+def display_page():
+    default, elder = "服务器暂时没有信号", "节目信号暂时断了"
+    open_maintenance()
+    choose("显示")
+    wait_text("✓ 加载动画：月行")
+    pick("加载动画：盈亏", "✓ 加载动画：盈亏")
+    shot("home-display-phase")
+    lit = preview_of_phases()
+    assert max(lit) > 2 * min(lit) > 0, f"the moon does not wax and wane: {lit} lit pixels"
+    pick("加载动画：潮线", "✓ 加载动画：潮线")
+    shot("home-display-tide")
+    pick("加载动画：每次随机", "✓ 加载动画：每次随机")
+    pick("文字：长者版", "✓ 文字：长者版", elder)
+    shot("home-display-elder")
+    pick("文字：默认版", "✓ 文字：默认版", default)
+    pick("加载动画：月行", "✓ 加载动画：月行")
+    sh("input keyevent 3")
+    wait_playing(20)
+    return f"every choice works at once, {lit} lit pixels in one period of the moon"
+
+
+def interruption():
+    """Without the relay, the loader stands on the dimmed picture."""
+    before = pid()
+    stop_relay()
+    start = time.time()
+    try:
+        while not (visible("message") and visible("prompt_loader")):
+            assert time.time() - start < 120, "no loader"
+            time.sleep(0.5)
+        seconds = round(time.time() - start)
+        time.sleep(2)  # Until nothing fades any more.
+        shot("home-interruption")
+        is_moon = lambda colour: max(abs(a - b) for a, b in zip(colour, (0xD9, 0x77, 0x57))) < 12
+        rows = crop(screen(), 432, 252, 528, 348)
+        moon = sum(is_moon(row[i : i + 3]) for row in rows for i in range(0, len(row), 3))
+        colours = [max(colour) - min(colour) for _, colour in samples()]
+        dimmed = sum(15 < colour < 120 for colour in colours) / len(colours)
+        log(f"loader after {seconds} s: {moon} pixels of the moon, {dimmed:.3f} of the samples in dimmed colour")
+        assert moon > 20, "the moon of the loader is not on the screen"
+        assert dimmed > 0.5, "the picture behind the loader is not a dimmed one"
+        assert not is_playing(), "counts as playing below the loader"
+    finally:
+        start_relay()
+    back = wait_playing(120)
+    assert pid() == before, "the app was restarted"
+    return f"loader {seconds} s after the relay stopped, playing {back} s after its return"
+
+
+def leave_by_menu():
+    """Offered only while the stock launcher is still the home screen."""
+    sounding = lambda: re.findall(rf"AudioPlaybackConfiguration .*/{pid()}\b.*state:started", sh("dumpsys audio"))
+    assert sounding(), "no sound before"
+    open_maintenance()
+    choose("退出直播桌面", scrolls=2)
+    time.sleep(3)
+    assert APP not in focus(), f"still in front: {focus()}"
+    assert not pid() or not sounding(), "still playing"
+    shot("home-left")
+    sh(f"am start -W -n {APP}/.MainActivity")
+    return f"left, playing {wait_playing(30)} s after starting it again"
 
 
 def standby():
@@ -420,11 +543,13 @@ def crash_loop():
     survive()
     # The first crash ends a healthy run and does not count. The next three end
     # starts that are only seconds old, and only then safe mode begins.
-    for crashes in range(1, 5):
+    for crashes in range(1, 4):
+        before = pid()
         sh(f"am crash {APP}")
-        time.sleep(12)
-        if crashes < 4:
-            assert is_playing(), f"not playing after crash {crashes}"
+        log(f"crash {crashes}: playing after {wait_playing(30)} s")
+        assert pid() != before, "the app did not crash"
+    sh(f"am crash {APP}")
+    time.sleep(12)
     shot("recovery-safe-mode")
     assert APP in focus() and not is_playing(), "no safe mode after three early crashes"
     return f"safe mode, then playing by itself after {wait_playing(150)} s"
@@ -496,6 +621,14 @@ def texts():
         if text and bottom > top:
             found.setdefault(text, ((left + right) // 2, (top + bottom) // 2))
     return found
+
+
+def wait_text(wanted, limit=10):
+    """Waits for a text that contains this one."""
+    start = time.time()
+    while wanted not in "\0".join(shown := texts()):
+        assert time.time() - start < limit, f"no {wanted!r} on the screen: {list(shown)}"
+        time.sleep(1)
 
 
 def choose(pattern, scrolls=0, limit=40):
@@ -691,22 +824,23 @@ def corners():
 
 def quality_changes():
     before, seen, torn = pid(), [], []
-    is_high = lambda colour: colour[0] > colour[1]
+    # Magenta or lime, also through every veil that is not solid.
+    kind = lambda colour: "high" if colour[0] - colour[1] > 6 else "low" if colour[1] - colour[0] > 6 else None
     for rate in (None, 250_000, None, 250_000, None):
-        link.rate, wanted = rate, rate is None
+        link.rate, wanted = rate, "low" if rate else "high"
         start, since = time.time(), None
         while since is None or time.time() - since < 6:
             assert time.time() - start < 180, f"still {corners()} with a limit of {rate} bytes/s, seen {seen}"
             first, last = corners()
-            if max(abs(a - b) for a, b in zip(first, last)) > 40:
+            if None not in (kind(first), kind(last)) and kind(first) != kind(last):
                 torn.append((first, last))
                 if len(torn) in (1, 4):
                     shot(f"quality-torn-{len(torn)}")
-            if since is None and is_high(first) == wanted:
+            if since is None and kind(first) == wanted:
                 since = time.time()
                 seen.append(round(since - start))
         assert is_playing(), "the picture stands still"
-        shot(f"quality-{len(seen)}-{'high' if wanted else 'low'}")
+        shot(f"quality-{len(seen)}-{wanted}")
     assert pid() == before, "the app was restarted"
     assert not torn, f"{len(torn)} screens mixed two resolutions: {torn[:3]}"
     return f"4 changes, on screen after {seen[1:]} s"
@@ -755,7 +889,8 @@ def no_anr():
 
 
 SUITES = {
-    "home": [replace_stock_launcher, home_and_back_keys, other_keys, system_settings, maintenance_page, standby],
+    "home": [leave_by_menu, replace_stock_launcher, home_and_back_keys, other_keys, system_settings, maintenance_page,
+             display_page, interruption, standby],
     "recovery": [lambda: f"playing after {disable_stock(cold=False)} s", power_cuts, crash, crash_loop,
                  server_restart, network_outage, revoke, update],
     "quality": [quality_changes],
