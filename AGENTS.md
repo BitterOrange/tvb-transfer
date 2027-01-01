@@ -98,6 +98,7 @@
 | `issue-renew-cert.ps1` / `issue-renew-cert.sh` | 旧的续期方式（外部 lego + 计划任务），保留用于删除旧任务和备用 |
 | `deploy/systemd/tvb-transfer-renew.{service,timer}` | Linux 续期 timer 模板（由 `.sh --mode schedule` 渲染） |
 | `android/` | Google TV 桌面客户端"直播桌面"（Kotlin + Media3），结构见 [android/README.md](android/README.md)；不进入 Go 发布包 |
+| `android/design/` | 界面和动效的重新设计：浏览器里可以操作的原型 `index.html`（也是实现规格）和说明 `DESIGN.md`；尚未实现到 app，不进入任何构建 |
 | `.github/workflows/ci.yml` | PR 与 `main` 的检查、测试和构建；同时被发版流程复用 |
 | `.github/workflows/release.yml` | 在 `main` 上手动运行并填写版本号：签名 TV app 和校验值列表，创建 `vX.Y.Z` 标签，把服务端发布到 GitHub Release；TV app 加密后只作为运行产物保留 14 天 |
 | `.github/workflows/emulator.yml`、`android/e2e/` | 在带硬件加速的 Google TV 模拟器上，用真实服务端和合成测试流做 TV app 端到端测试 |
@@ -215,6 +216,8 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 ## 6. Google TV 桌面（launcher）客户端
 
 > **状态：代码已实现（`android/`，应用名"直播桌面 Live Launcher"，包名 `io.github.bitterorange.livelauncher`），密码登录的 1.3.0 已在 Google TV 模拟器（Android 14）上走通主要流程；绑定登录还没有在模拟器或真机上运行过。等待真机验收。** 部署步骤和真机检查表见 README"Google TV 桌面客户端（直播桌面）"，构建、签名和代码结构见 [android/README.md](android/README.md)。
+
+界面和动效有一份重新设计的稿子在 `android/design/`（见 [android/design/DESIGN.md](android/design/DESIGN.md)），**还没有实现**；改动提示画面、绑定画面、维护菜单或两个手机页面时以它为准，并保持原型里的文案与 `strings.xml`、`bind.html`、`phone_page.html` 一致。
 
 实现中已经确定、修改时应保持的决定：
 

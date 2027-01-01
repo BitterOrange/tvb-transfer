@@ -81,6 +81,10 @@ Windows PowerShell：
 
 本地构建和自动构建必须使用同一个 keystore。流程摘要会显示签名证书的 SHA-256，每次发布应当相同。
 
+## 界面设计
+
+[design/](design/) 是界面和动效的重新设计：一个可以在浏览器里操作的原型 [design/index.html](design/index.html)，说明见 [design/DESIGN.md](design/DESIGN.md)。它是设计稿，**还没有实现**，下面的代码仍是旧界面；它不进入 Gradle 构建。
+
 ## 代码结构
 
 | 位置（`app/src/main/java/.../livelauncher/`） | 职责 |
