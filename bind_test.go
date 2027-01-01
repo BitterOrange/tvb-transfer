@@ -48,6 +48,17 @@ func (r *deviceRig) expectPage(response *httptest.ResponseRecorder, status int, 
 	if strings.Contains(body, "<script") || strings.Contains(body, "src=") || strings.Contains(body, "http://") || strings.Contains(body, "https://") {
 		r.t.Fatal("the page loads something")
 	}
+	// What the policy or the design does not allow.
+	for _, text := range []string{"<style ", "style=", "/*", "<!--", "url(", "@import", "xmlns", "{{"} {
+		if strings.Contains(body, text) {
+			r.t.Fatalf("the page contains %q: %s", text, body)
+		}
+	}
+	// Success and failure differ in more than the colour.
+	failed, done := strings.Contains(body, `class="msg err"`), strings.Contains(body, `class="msg done"`)
+	if failed != (status >= 400) || failed && done || strings.Count(body, "<style>") != 1 || strings.Count(body, `role="status"`) > 1 {
+		r.t.Fatalf("notice of a page with status %d: %s", status, body)
+	}
 	for _, text := range want {
 		if !strings.Contains(body, text) {
 			r.t.Fatalf("page lacks %q: %s", text, body)
@@ -68,7 +79,11 @@ func TestBindingPage(t *testing.T) {
 		}
 		return database.Accounts
 	}
-	rig.expectPage(page("?d="+tv.id), http.StatusOK, `value="`+tv.id+`"`, "没有邀请码时，把这个设备编号发给管理员", "只有您自己正看着这台电视时才继续", `name="check"`, `name="code"`)
+	empty := page("?d=" + tv.id)
+	rig.expectPage(empty, http.StatusOK, `value="`+tv.id+`"`, "没有邀请码时，把这个设备编号发给管理员", "只有您自己正看着这台电视时才继续", `name="check"`, `name="code"`)
+	if strings.Contains(empty.Body.String(), `class="msg`) {
+		t.Fatal("a notice before anything happened")
+	}
 	for _, query := range []string{"", "?d=", "?d=" + tv.id[:42], "?d=" + tv.id + "A", "?d=%3Cscript%3E"} {
 		rig.expectPage(page(query), http.StatusBadRequest, bindNoDevice)
 	}
@@ -80,19 +95,19 @@ func TestBindingPage(t *testing.T) {
 	if len(accounts()) != 0 {
 		t.Fatal("a wrong form bound the TV")
 	}
-	rig.expectPage(rig.post(bindForm(tv.id, displayCheckCode(tv.id), strings.ToLower(code)), ""), http.StatusOK, "绑定成功")
+	rig.expectPage(rig.post(bindForm(tv.id, displayCheckCode(tv.id), strings.ToLower(code)), ""), http.StatusOK, "绑定成功", `class="msg done"`)
 	token := rig.token(tv)
 	rig.expectPage(rig.post(bindForm(second.id, checkCode(second.id), code), ""), http.StatusForbidden, bindWrong)
 
 	// The same TV again: fine, and the code is used up.
 	code = inviteTestAccount(t, rig.path, "mum", rig.now, time.Hour)
-	rig.expectPage(rig.post(bindForm(tv.id, checkCode(tv.id), code), ""), http.StatusOK, "绑定成功")
+	rig.expectPage(rig.post(bindForm(tv.id, checkCode(tv.id), code), ""), http.StatusOK, "绑定成功", `class="msg done"`)
 
 	// A double tap or a reload is not a failure and names nobody.
 	wrong := rig.auth.guard.stats()["wrong_logins"]
 	for range authMaxFailuresPerIP + 1 {
 		response := rig.post(bindForm(tv.id, checkCode(tv.id), code), "")
-		rig.expectPage(response, http.StatusOK, bindBound)
+		rig.expectPage(response, http.StatusOK, bindBound, `class="msg done"`)
 		if strings.Contains(response.Body.String(), "mum") || strings.Contains(response.Body.String(), "<form") {
 			t.Fatal(response.Body)
 		}
@@ -121,7 +136,7 @@ func TestBindingPage(t *testing.T) {
 	rig.now = rig.now.Add(5 * time.Minute)
 	rig.expectPage(rig.post(form, ""), http.StatusForbidden, bindWrong)
 	form.Set("code", inviteTestAccount(t, rig.path, "mum", rig.now, 5*time.Minute))
-	rig.expectPage(rig.post(form, ""), http.StatusOK, "绑定成功")
+	rig.expectPage(rig.post(form, ""), http.StatusOK, "绑定成功", `class="msg done"`)
 	if bound := accounts(); len(bound) != 1 || bound[0].Device != second.id {
 		t.Fatalf("%+v", bound)
 	}
@@ -179,7 +194,7 @@ func TestBindingPageLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	rig.now = rig.now.Add(authRateWindow)
-	rig.expectPage(rig.post(good, "198.51.100.7:1"), http.StatusOK, "绑定成功") // the limit lasts a minute
+	rig.expectPage(rig.post(good, "198.51.100.7:1"), http.StatusOK, "绑定成功", `class="msg done"`) // the limit lasts a minute
 	if len(rig.reached) != 0 {
 		t.Fatalf("reached the relay: %v", rig.reached)
 	}
@@ -214,7 +229,7 @@ func TestBindingPageForeignForm(t *testing.T) {
 			t.Fatal("the form shows the check code")
 		}
 	}
-	rig.expectPage(post("same-origin", code), http.StatusOK, "绑定成功")
+	rig.expectPage(post("same-origin", code), http.StatusOK, "绑定成功", `class="msg done"`)
 }
 
 func TestBindingPageFullTable(t *testing.T) {
