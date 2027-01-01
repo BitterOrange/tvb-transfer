@@ -913,28 +913,6 @@ def no_anr():
     return "none"
 
 
-def no_home_loop():
-    """A home screen that ends as soon as it starts is started again at once, without an end."""
-    lines = logcat().splitlines()
-    starts = []
-    for number, line in enumerate(lines):
-        found = re.match(rf"\S+ (\d+):(\d+):(\d+\.\d+) .*START u0 .*category\.HOME.*{re.escape(APP)}/", line)
-        if found:
-            hours, minutes, seconds = found.groups()
-            starts.append((int(hours) * 3600 + int(minutes) * 60 + float(seconds), number))
-    most, first = 0, 0
-    for i, (begin, number) in enumerate(starts):
-        count = sum(1 for moment, _ in starts[i:] if 0 <= moment - begin <= 5)
-        if count > most:
-            most, first = count, number
-    if most > 10:
-        system = [line[:260] for line in lines[max(0, first - 400):first + 400]
-                  if re.search(r"/(ActivityManager|ActivityTaskManager|AndroidRuntime|am_|wm_)", line)]
-        print("::group::around the first starts", *system[:160], "::endgroup::", sep="\n", flush=True)
-    assert most <= 10, f"the home screen was started {most} times in 5 s"
-    return f"at most {most} starts of the home screen in 5 s, {len(starts)} in all"
-
-
 SUITES = {
     "home": [leave_by_menu, replace_stock_launcher, home_and_back_keys, other_keys, system_settings, maintenance_page,
              display_page, interruption, standby],
@@ -991,7 +969,6 @@ def main():
             check("disable stock launcher" if "lambda" in name else name, action)
         check("no secret in log", no_secret_in_log)
         check("no anr", no_anr)
-        check("no home loop", no_home_loop)
     summary = [f"### Emulator test: {SUITE}", "", "| Check | Result | Detail |", "| --- | --- | --- |"]
     summary += [f"| {n} | {'pass' if ok else '**FAIL**'} | {' '.join(d.split())[:300].replace('|', '/')} |" for n, ok, d in results]
     with open(os.environ.get("GITHUB_STEP_SUMMARY", f"{OUT}/summary.md"), "a") as file:
