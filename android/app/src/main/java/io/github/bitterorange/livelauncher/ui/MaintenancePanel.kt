@@ -314,8 +314,7 @@ class MaintenancePanel(private val activity: MainActivity, private val menu: Men
     private fun addAddress(url: String) {
         val line = addText(url, R.style.Words_Address)
         (line.layoutParams as LinearLayout.LayoutParams).topMargin = dp(12)
-        val fit = dp(ADDRESS_WIDTH) / line.paint.measureText(url)
-        if (fit < 1) line.paint.textSize *= fit
+        fitAddress(line, dp(ADDRESS_WIDTH))
     }
 
     private fun picture(code: Bitmap, url: String) = ImageView(activity).apply {
@@ -341,4 +340,13 @@ class MaintenancePanel(private val activity: MainActivity, private val menu: Men
         /** Of the right column, in dp. */
         const val ADDRESS_WIDTH = 512
     }
+}
+
+/** Glyphs do not shrink evenly with the size, and a cut address leads nowhere. */
+internal fun fitAddress(line: TextView, width: Int) {
+    val paint = line.paint
+    val text = line.text.toString()
+    val fit = width / paint.measureText(text)
+    if (fit < 1) paint.textSize *= fit
+    while (paint.measureText(text) > width) paint.textSize -= 1
 }

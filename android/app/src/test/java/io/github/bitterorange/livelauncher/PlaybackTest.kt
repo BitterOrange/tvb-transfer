@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
@@ -385,6 +386,28 @@ class PlaybackTest {
         waitUntil("recovery", stepMs = 200) { controller.status == PlaybackStatus.Playing }
         assertEquals(C.TIME_UNSET, controller.stalledSince)
         assertTrue(shown.none { (status, stalled) -> stalled && status != PlaybackStatus.Playing })
+    }
+
+    /** Otherwise the prompt would hide a picture whose sound is already there. */
+    @Test
+    fun aSlowStartPlaysAsSoonAsThereIsAPicture() {
+        val release = CountDownLatch(1)
+        override = {
+            if (it.path == "/hls/live.m3u8") release.await(10, TimeUnit.SECONDS)
+            null
+        }
+        controller.start(owner)
+        waitUntil("more than four seconds", stepMs = 100) { SystemClock.elapsedRealtime() > 8_000 }
+        assertEquals(PlaybackStatus.Buffering, controller.status)
+        var atFirstPicture: PlaybackStatus? = null
+        controller.player!!.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && atFirstPicture == null) atFirstPicture = controller.status
+            }
+        })
+        release.countDown()
+        waitUntil("a picture") { atFirstPicture != null }
+        assertEquals(PlaybackStatus.Playing, atFirstPicture)
     }
 
     @Test

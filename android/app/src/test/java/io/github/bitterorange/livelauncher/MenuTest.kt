@@ -26,6 +26,7 @@ import io.github.bitterorange.livelauncher.player.PlaybackController
 import io.github.bitterorange.livelauncher.player.PlaybackStatus
 import io.github.bitterorange.livelauncher.ui.MenuButton
 import io.github.bitterorange.livelauncher.ui.MenuView
+import io.github.bitterorange.livelauncher.ui.fitAddress
 import io.github.bitterorange.livelauncher.ui.figure.HoldRingView
 import io.github.bitterorange.livelauncher.ui.figure.Loader
 import io.github.bitterorange.livelauncher.ui.figure.LoaderChoice
@@ -387,6 +388,36 @@ class MenuTest {
         assertTrue(screen.column.getChildAt(1) is ImageView)
         assertEquals(place, screen.placeOf(screen.focused))
         assertEquals(Rect(128, 191, 528, 591), screen.placeOf(screen.column.getChildAt(1)))
+    }
+
+    @Test
+    fun homeFromTheSystemSettingsShowsNoMenu() {
+        app.animated = true
+        val screen = Screen().apply { open() }
+        screen.controller.pause().stop().restart().start()
+        screen.controller.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        assertFalse("gone before the first frame", screen.menu.isVisible)
+        screen.controller.resume()
+        screen.open()
+        screen.controller.pause().newIntent(Intent(Intent.ACTION_MAIN)).resume()
+        assertTrue("fades while somebody looks", screen.menu.isVisible)
+    }
+
+    @Test
+    fun noAddressIsCut() {
+        val random = java.util.Random(1)
+        for (scale in listOf(1.15f, 1.3f)) {
+            RuntimeEnvironment.setFontScale(scale)
+            val screen = Screen()
+            repeat(200) {
+                val token = (1..16).map { "0123456789abcdef"[random.nextInt(16)] }.joinToString("")
+                val url = "http://192.168.1.10:${10_000 + random.nextInt(50_000)}/$token/"
+                val line = TextView(screen.activity, null, 0, R.style.Words_Address).apply { text = url }
+                fitAddress(line, 1024)
+                assertTrue(url, line.paint.measureText(url) <= 1024)
+            }
+            screen.controller.pause().stop().destroy()
+        }
     }
 
     @Test

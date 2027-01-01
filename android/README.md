@@ -85,7 +85,7 @@ Windows PowerShell：
 
 [design/](design/) 是界面和动效的规格：一个可以在浏览器里操作的原型 [design/index.html](design/index.html)，说明和 app 与原型的差异见 [design/DESIGN.md](design/DESIGN.md)。它不进入 Gradle 构建。
 
-标记（一轮月亮和一条潮线）在几个资源里各画了一次：应用图标 `ic_launcher_foreground.xml`、单色图标和通知图标 `ic_stat_mark.xml`、启动窗口 `splash_mark.xml`、第一帧 `figure_mark.xml`，以及电视横幅 `banner.xml`。修改时要一起改，`BrandTest` 检查启动窗口与第一帧完全重合。横幅由 [design/Banner.java](design/Banner.java) 生成，不要手改；运行方法写在该文件开头。
+标记（一轮月亮和一条潮线）在几个资源里各画了一次：应用图标（含单色图标）`ic_launcher_foreground.xml`、通知图标 `ic_stat_mark.xml`、启动窗口 `splash_mark.xml`、第一帧 `figure_mark.xml`，以及电视横幅 `banner.xml`。修改时要一起改，`BrandTest` 检查启动窗口与第一帧完全重合。横幅由 [design/Banner.java](design/Banner.java) 生成，不要手改；运行方法写在该文件开头。
 
 ## 代码结构
 

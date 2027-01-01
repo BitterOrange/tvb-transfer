@@ -721,9 +721,12 @@ def open_pairing():
         if "Allow" in texts():
             choose("Always allow on this network")
             choose("Allow")
-    choose("Pair device with pairing code")
-    time.sleep(4)
-    return next(text for text in texts() if re.fullmatch(r"\d{6}", text))
+    for _ in range(4):  # The list may still move, so that a tap misses.
+        choose("Pair device with pairing code")
+        time.sleep(4)
+        if code := next((text for text in texts() if re.fullmatch(r"\d{6}", text)), None):
+            return code
+    raise AssertionError(f"no pairing code: {list(texts())}")
 
 
 def wait_for_window(phone):

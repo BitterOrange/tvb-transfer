@@ -143,6 +143,9 @@ class PlaybackController(
 
     private var lastPosition = C.TIME_UNSET
     private var lastProgressAt = 0L
+
+    /** When the player last had a picture to show. Movement is seen only by the next tick. */
+    private var readyAt = 0L
     private var progressSince = C.TIME_UNSET
     private var suppressedSince = C.TIME_UNSET
     private val period = Timeline.Period()
@@ -435,6 +438,7 @@ class PlaybackController(
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
+                    readyAt = now()
                     setStalled(C.TIME_UNSET)
                 } else if (playbackState == Player.STATE_BUFFERING && attemptActive &&
                     status == PlaybackStatus.Playing && stalledSince == C.TIME_UNSET
@@ -611,7 +615,7 @@ class PlaybackController(
     private fun refreshStatus() {
         if (!attemptActive) return
         val current = player ?: return
-        val stalledFor = now() - lastProgressAt
+        val stalledFor = now() - maxOf(lastProgressAt, readyAt)
         setStatus(
             when {
                 current.playbackState == Player.STATE_READY && stalledFor < QUIET_MS -> PlaybackStatus.Playing

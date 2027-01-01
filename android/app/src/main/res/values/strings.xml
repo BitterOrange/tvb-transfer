@@ -44,7 +44,7 @@
     <string name="back">返回</string>
     <string name="settings_unavailable">这台设备没有打开系统设置的入口</string>
 
-    <string name="home_scan">1. 手机连接同一个 Wi-Fi，扫描二维码。\n2. 在下面打开开发者选项，进入“无线调试”并打开，再选“使用配对码配对设备”。\n3. 把电视上的配对码填到手机页面，按手机上的提示操作。\n\n没有“开发者选项”时，先打开“关于”，在“Android TV 操作系统版本号”上连按 7 次确认键。\n“无线调试”打开后又自动关闭时，请让电视连接 Wi-Fi，只接网线不行。</string>
+    <string name="home_scan">1. 手机连接同一个 Wi-Fi，扫描二维码。\n2. 选左边的“打开开发者选项”，进入“无线调试”并打开，再选“使用配对码配对设备”。\n3. 把电视上的配对码填到手机页面，按手机上的提示操作。\n\n没有“开发者选项”时，先打开“关于”，在“Android TV 操作系统版本号”上连按 7 次确认键。\n“无线调试”打开后又自动关闭时，请让电视连接 Wi-Fi，只接网线不行。</string>
     <string name="home_no_network">没有可用的家庭网络。请先连接 Wi-Fi。</string>
     <string name="home_developer">打开开发者选项</string>
     <string name="home_about">打开“关于”</string>

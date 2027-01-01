@@ -54,6 +54,9 @@ class MainActivity : ComponentActivity() {
     private var qualityFade: QualityFade? = null
     private var controller: PlaybackController? = null
     private var started = false
+
+    /** Between onStart and onResume, when nobody has seen a frame yet. HOME arrives in this time. */
+    private var returning = false
     private var holdPending = false
 
     private val playbackListener = PlaybackController.Listener(::showPlayback)
@@ -109,6 +112,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         started = true
+        returning = true
         registerReceiver(clockReceiver, IntentFilter(Intent.ACTION_TIME_CHANGED), RECEIVER_NOT_EXPORTED)
         if (maintenance.isOpen) {
             // Time in standby counts, so a page left open does not greet the viewer.
@@ -151,7 +155,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // HOME was pressed. Playback that is running stays untouched.
-        closeMaintenance()
+        closeMaintenance(animated = !returning)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        returning = false
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -162,10 +171,10 @@ class MainActivity : ComponentActivity() {
     /** Null in safe mode, so that opening a page never starts the player. */
     fun controllerOrNull(): PlaybackController? = controller
 
-    fun closeMaintenance() {
+    fun closeMaintenance(animated: Boolean = true) {
         handler.removeCallbacks(idleClose)
         val wasOpen = maintenance.isOpen
-        maintenance.close()
+        maintenance.close(animated)
         if (started) {
             val current = controller
             if (current != null) {
