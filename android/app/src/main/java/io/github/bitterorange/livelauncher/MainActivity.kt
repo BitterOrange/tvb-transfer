@@ -55,6 +55,9 @@ class MainActivity : ComponentActivity() {
     private var controller: PlaybackController? = null
     private var started = false
 
+    /** The binding that the viewer was already told about. */
+    private var boundAt = C.TIME_UNSET
+
     /** Between onStart and onResume, when nobody has seen a frame yet. HOME arrives in this time. */
     private var returning = false
     private var holdPending = false
@@ -261,6 +264,7 @@ class MainActivity : ComponentActivity() {
             }.also(video::addView)
             qualityFade = QualityFade(video, { playerView?.videoSurfaceView })
         }
+        boundAt = current.boundAt
         current.addListener(playbackListener)
         current.start(this)
         showPlayback()
@@ -270,6 +274,10 @@ class MainActivity : ComponentActivity() {
         val current = controller ?: return
         playerView?.let { if (it.player !== current.player) it.player = current.player }
         qualityFade?.attach(current.player)
+        if (boundAt != current.boundAt) {
+            boundAt = current.boundAt
+            model.bound(SystemClock.elapsedRealtime())
+        }
         when (val status = current.status) {
             PlaybackStatus.Idle -> present(Signal.Blank)
             PlaybackStatus.Starting -> present(Signal.Starting)

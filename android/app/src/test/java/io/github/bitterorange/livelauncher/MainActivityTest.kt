@@ -154,7 +154,11 @@ class MainActivityTest {
         assertTrue(activity.findViewById<View>(R.id.binding).isShown)
         app.answer = 200
         app.body = """{"nonce":"x","token":"y","renew_after":1800,"expires_in":3600}"""
-        idle(15)
+        // Looked at right then: the answer is no playlist, which soon replaces the sentence.
+        for (i in 1..1_500) {
+            if (!activity.findViewById<View>(R.id.binding).isShown) break
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
+        }
         assertFalse(activity.findViewById<View>(R.id.binding).isShown)
         assertEquals(app.getString(R.string.status_bound), activity.title())
     }
@@ -200,6 +204,23 @@ class MainActivityTest {
         app.state.bound = true
         assertTrue(page().contains("状态：已绑定"))
         assertSame("made once", app.bindingCard(), app.bindingCard())
+    }
+
+    @Test
+    fun thePageOfASuccessfulBindingClosesByItself() {
+        app.answer = 500 // So that only this test changes the state.
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.openHidden()
+        activity.menu().single { it.text == app.getString(R.string.maintenance_binding) }.performClick()
+        idle(70)
+        assertTrue("it waits for the phone", activity.panelVisible())
+        app.state.bound = true
+        idle(4)
+        assertTrue(activity.words().contains(app.getString(R.string.binding_done)))
+        idle(50)
+        assertTrue(activity.panelVisible())
+        idle(12)
+        assertFalse(activity.panelVisible())
     }
 
     @Test
@@ -268,9 +289,10 @@ class MainActivityTest {
         assertEquals("not in the background", before, shown())
         controller.resume()
         idle(4)
-        assertTrue(activity.words().contains("状态：已绑定"))
-        assertEquals("title, code and one button", 3, content.childCount)
-        assertTrue(activity.menu().single().isFocused)
+        assertTrue(activity.words().contains(app.getString(R.string.binding_done)))
+        assertEquals("title and two buttons, no code", 3, content.childCount)
+        assertEquals(app.getString(R.string.maintenance_resume), activity.menu().first().text.toString())
+        assertTrue(activity.menu().first().isFocused)
         activity.onBackPressedDispatcher.onBackPressed()
         val menu = content.children.toList()
         idle(10)

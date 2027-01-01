@@ -22,15 +22,20 @@ var bindSource string
 
 var bindTemplate, bindPolicy = parseBindPage(bindSource)
 
-// parseBindPage returns the page and its content security policy. A Windows
-// checkout may have CRLF line ends, but browsers hash the style with LF.
+// parseBindPage returns the page and its content security policy, which allows
+// nothing but the style and the script of the page. The script only writes the
+// invitation code as it was printed; the form works without it. A Windows
+// checkout may have CRLF line ends, but browsers hash both with LF.
 func parseBindPage(source string) (*template.Template, string) {
 	source = strings.ReplaceAll(source, "\r\n", "\n")
-	_, style, _ := strings.Cut(source, "<style>")
-	style, _, _ = strings.Cut(style, "</style>")
-	sum := sha256.Sum256([]byte(style))
+	hash := func(element string) string {
+		_, text, _ := strings.Cut(source, "<"+element+">")
+		text, _, _ = strings.Cut(text, "</"+element+">")
+		sum := sha256.Sum256([]byte(text))
+		return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	}
 	return template.Must(template.New("bind").Parse(source)),
-		"default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+		"default-src 'none'; style-src " + hash("style") + "; script-src " + hash("script") + "; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 }
 
 // bindPage is the form unless Done or Replace is set. Without a device there

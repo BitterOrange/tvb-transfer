@@ -16,6 +16,7 @@ p,form{margin:0 0 1rem}
 label{display:block;margin:1rem 0 .25rem}
 input{box-sizing:border-box;width:100%;padding:.625rem .75rem;font:1.375rem/1.4 ui-monospace,monospace;color:var(--ink);background:var(--field);border:2px solid var(--line);border-radius:.5rem}
 input::placeholder{color:var(--line)}
+#code{text-transform:uppercase}
 button{width:100%;margin-top:1rem;padding:.875rem;font:inherit;font-size:1.125rem;color:var(--bg);background:var(--ink);border:2px solid var(--ink);border-radius:.5rem}
 :focus-visible{outline:3px solid var(--hot);outline-offset:2px}
 .msg{display:flex;gap:.75rem;padding:.875rem 1rem;border:2px solid var(--line);border-radius:.5rem;white-space:pre-line}
@@ -55,6 +56,20 @@ button{width:100%;margin-top:1rem;padding:.875rem;font:inherit;font-size:1.125re
 <button type="submit">绑定</button>
 </form>
 <p class="note">没有邀请码时，把这个设备编号发给管理员：<br><span class="id">{{.Device}}</span></p>
+<script>
+const code=document.getElementById('code');
+const plain=text=>text.normalize('NFKC').replace(/[^0-9a-z]/gi,'').toUpperCase();
+function tidy(){
+const all=plain(code.value),text=(all.match(/.{1,4}/g)||[]).join('-');
+if(text===code.value)return;
+const before=plain(code.value.slice(0,code.selectionStart)).length,at=before+Math.max(0,Math.ceil(before/4)-1);
+code.value=text;
+if(document.activeElement===code)code.setSelectionRange(at,at);
+}
+code.addEventListener('input',event=>{if(!event.isComposing||/Android/.test(navigator.userAgent))tidy();});
+code.addEventListener('compositionend',tidy);
+tidy();
+</script>
 {{- end}}
 </div>
 </body>

@@ -110,6 +110,10 @@ class PlaybackController(
      */
     var stalledSince = C.TIME_UNSET
         private set
+
+    /** When a television without a binding was found to have one; otherwise [C.TIME_UNSET]. */
+    var boundAt = C.TIME_UNSET
+        private set
     var lastErrorSummary: String = ""
         private set
 
@@ -208,6 +212,12 @@ class PlaybackController(
         attempt()
     }
 
+    /** Somebody is about to bind this television and waits for the result. */
+    fun expectBinding() {
+        if (owners.isEmpty() || loading || asking || now() - askedAt < SETUP_RECHECK_MS) return
+        if (access?.isToken == false) ask() else if (status == PlaybackStatus.NeedsSetup) ensurePlaying()
+    }
+
     /** The clock was set; a certificate problem may be gone. */
     fun onClockChanged() {
         if (schedule.failure == Failure.CLOCK) retrySooner()
@@ -298,7 +308,10 @@ class PlaybackController(
 
     private fun onBound() {
         // A refusal of the old password says nothing about the token.
-        if (!bound.get()) gate.onCredentialsChanged()
+        if (!bound.get()) {
+            gate.onCredentialsChanged()
+            boundAt = now()
+        }
         remember(true)
         if (access?.isToken == true) return
         forgetAnswers() // The old password may still be on its way.

@@ -578,6 +578,33 @@ class PlaybackTest {
     }
 
     @Test
+    fun anOpenBindingPageMakesTheOldPasswordAskOften() {
+        val login = withLogin()
+        controller.start(owner)
+        waitUntil("playback with the password") { controller.status == PlaybackStatus.Playing }
+        fun askedWithin(seconds: Int): Int {
+            val before = login.asked.get()
+            repeat(seconds) {
+                controller.expectBinding()
+                pass(1)
+                Thread.sleep(30) // For the network threads.
+            }
+            return login.asked.get() - before
+        }
+        assertEquals(C.TIME_UNSET, controller.boundAt)
+        assertTrue(askedWithin(60) in 4..6)
+        login.bound += id
+        askedWithin(12)
+        assertTrue(bound)
+        val since = controller.boundAt
+        assertTrue(since != C.TIME_UNSET)
+        val asked = login.asked.get()
+        askedWithin(60)
+        assertEquals("nothing is left to wait for", asked, login.asked.get())
+        assertEquals(since, controller.boundAt)
+    }
+
+    @Test
     fun aTokenEndsTheWaitOfARefusedPassword() {
         val login = withLogin()
         controller = controller("wrong")

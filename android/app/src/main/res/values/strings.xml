@@ -30,6 +30,8 @@
     <string name="binding_unbound">未绑定</string>
     <string name="binding_loading">正在读取…</string>
     <string name="binding_details">服务器：%1$s\n状态：%2$s\n核对码：%3$s\n\n绑定：手机扫码，填核对码和邀请码；\n也可以把画面拍照发给家人。</string>
+    <string name="binding_done">✓ 绑定成功</string>
+    <string name="binding_done_help">这台电视可以直接播放了，不用再做别的。\n\n按确认键继续播放；不按的话，一分钟后自动回到播放画面。</string>
     <string name="binding_unavailable">服务器：%1$s\n暂时读不到这台电视的密钥，正在重试，请稍等。</string>
 
     <string name="maintenance_title">维护</string>

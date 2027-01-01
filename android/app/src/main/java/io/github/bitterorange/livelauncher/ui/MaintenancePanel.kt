@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
  * or player, because this is also the way back into the system settings.
  */
 class MaintenancePanel(private val activity: MainActivity, private val menu: MenuView, private val copy: Copy) {
-    private enum class Page { MENU, BINDING, HOME, AUDIO, DISPLAY, DIAGNOSTICS }
+    private enum class Page { MENU, BINDING, BOUND, HOME, AUDIO, DISPLAY, DIAGNOSTICS }
 
     private val app get() = activity.application as App
     private var page = Page.MENU
@@ -166,6 +166,7 @@ class MaintenancePanel(private val activity: MainActivity, private val menu: Men
             val found = app.bindingCard() to app.binding()
             activity.runOnUiThread {
                 if (visit != current) return@runOnUiThread
+                if (shown != null && shown.second != Binding.BOUND && found.second == Binding.BOUND) return@runOnUiThread showBound()
                 if (found != shown) fillBinding(found.first, found.second)
                 repeatBinding(found)
             }
@@ -177,8 +178,19 @@ class MaintenancePanel(private val activity: MainActivity, private val menu: Men
         menu.postDelayed({
             if (visit != current) return@postDelayed
             val visible = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            if (visible) followBinding(shown) else repeatBinding(shown)
+            if (!visible) return@postDelayed repeatBinding(shown)
+            activity.controllerOrNull()?.expectBinding()
+            followBinding(shown)
         }, BINDING_REFRESH_MS)
+    }
+
+    /** The phone was successful. Closes by itself like most pages, because there is nothing left to do. */
+    private fun showBound() {
+        begin(Page.BOUND, R.string.maintenance_binding)
+        addText(activity.getString(R.string.binding_done), R.style.Words_Heading)
+        addText(activity.getString(R.string.binding_done_help))
+        button(R.string.maintenance_resume) { activity.closeMaintenance() }.requestFocus()
+        backButton()
     }
 
     private fun fillBinding(card: BindingCard?, binding: Binding) {

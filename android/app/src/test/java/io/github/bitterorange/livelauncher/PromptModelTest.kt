@@ -154,9 +154,36 @@ class PromptModelTest {
         assertScreen(done, "S11ok", Scrim.SOLID, Figure.LOOP, TextId.BOUND)
         assertFalse(done.binding)
         assertEquals(done, at(61_000, buffering))
-        assertPicture(at(62_000, moving))
+        assertEquals("long enough to be read", done, at(61_500, moving))
+        assertEquals(63_000L, done.nextAtMs)
+        assertEquals(done, model.tick(62_999))
+        assertPicture(model.tick(63_000))
         at(70_000, Signal.Binding)
         assertPicture(at(80_000, moving))
+    }
+
+    @Test
+    fun aBindingWhileTheOldPasswordPlaysIsReportedOnce() {
+        for (next in listOf(moving, Signal.Playing(10_000), connecting)) {
+            watching()
+            model.bound(10_000)
+            assertScreen(at(10_000, next), "S11ok", Scrim.TEXT, Figure.LOOP, TextId.BOUND)
+            assertEquals(13_000L, at(11_000, moving).nextAtMs)
+            assertPicture(model.tick(13_000))
+            assertFalse("S11ok" == at(20_000, connecting).key)
+        }
+        watching()
+        model.bound(10_000)
+        assertNull("nothing changes before the first frame", at(13_000, connecting).nextAtMs)
+        assertPicture(at(14_000, moving))
+        // Trouble and standby replace the good news.
+        for (next in listOf(network(5), Signal.Blank)) {
+            watching()
+            model.bound(10_000)
+            at(10_000, moving)
+            at(10_500, next)
+            assertPicture(at(11_000, moving))
+        }
     }
 
     @Test

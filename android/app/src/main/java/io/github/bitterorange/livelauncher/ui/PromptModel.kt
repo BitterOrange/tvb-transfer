@@ -130,6 +130,7 @@ class PromptModel {
     private var stallStart: Long? = null
     private var failStart: Long? = null
     private var keyStart: Long? = null
+    private var boundStart: Long? = null
 
     /** The scrim never gets lighter before the picture is back. */
     private var floor = Scrim.SOLID
@@ -184,6 +185,12 @@ class PromptModel {
         return prompt.copy(scrim = floor, late = late, shift = shift, wait = wait)
     }
 
+    /** The television has just been bound, whatever it showed before. Call it before the next signal. */
+    fun bound(nowMs: Long) {
+        startOver(Episode.BIND)
+        boundStart = nowMs
+    }
+
     private fun startOver(next: Episode = Episode.NONE) {
         episode = next
         said = false
@@ -191,6 +198,7 @@ class PromptModel {
         stallStart = null
         failStart = null
         keyStart = null
+        boundStart = null
     }
 
     /** One sentence for the whole start. */
@@ -199,12 +207,16 @@ class PromptModel {
 
     private fun opening(buffering: Boolean, previous: Signal, now: Long): Prompt = when {
         episode == Episode.BOOT -> starting()
-        episode == Episode.BIND -> Prompt("S11ok", Scrim.SOLID, Figure.LOOP, fixed(TextId.BOUND))
+        episode == Episode.BIND -> told(boundStart ?: now.also { boundStart = it }, now)
         episode == Episode.FAIL -> failed(now).copy(figure = if (kind.person) Figure.QUIET else Figure.LOOP)
         // The picture stopped without the player saying so, which was noticed late.
         episode == Episode.STALL || previous is Signal.Playing -> stalled(stallStart ?: (now - STALL_TEXT_MS), now)
         else -> wakingUp(buffering, now)
     }
+
+    /** The only sentence that outlasts the first frame: on a fast network nobody could read it otherwise. */
+    private fun told(start: Long, now: Long) =
+        Prompt("S11ok", Scrim.TEXT, Figure.LOOP, fixed(TextId.BOUND), nextAtMs = next(start, now, BOUND_TEXT_MS))
 
     /** The loader alone first: most of the time the picture is there before anybody could read. */
     private fun wakingUp(buffering: Boolean, now: Long): Prompt {
@@ -221,6 +233,8 @@ class PromptModel {
     }
 
     private fun playing(since: Long?, now: Long): Prompt {
+        val start = boundStart
+        if (episode == Episode.BIND && start != null && now - start < BOUND_TEXT_MS) return told(start, now)
         // A new start of the stream inside a stall is the same wait for the viewer.
         if (since != null) return stalled(stallStart ?: since, now)
         startOver()
@@ -313,6 +327,7 @@ class PromptModel {
         const val LOADER_DELAY_MS = 1_500L
         const val STALL_TEXT_MS = 4_000L
         const val WAKE_TEXT_MS = 1_600L
+        const val BOUND_TEXT_MS = 3_000L
         const val FADE1_MS = 60_000L
         const val FADE2_MS = 90_000L
         const val SOLID_MS = 120_000L
