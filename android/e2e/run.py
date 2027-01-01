@@ -726,6 +726,12 @@ def open_pairing():
         time.sleep(4)
         if code := next((text for text in texts() if re.fullmatch(r"\d{6}", text)), None):
             return code
+    log(f"no pairing code, in front: {focus()}")
+    report("logcat.txt", r"(?i)adbdebugging|adbd|pairing|tv\.settings|inputdispatcher", 120)
+    sh(f"am force-stop {APP}")
+    choose("Pair device with pairing code")
+    shot("wireless-without-app", step=2)
+    log(f"without the app: {list(texts())}")
     raise AssertionError(f"no pairing code: {list(texts())}")
 
 
