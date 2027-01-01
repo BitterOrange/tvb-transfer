@@ -150,7 +150,30 @@ input[type=range]{width:100%;accent-color:var(--hot)}
 .mtext .url{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--tv-ink);margin-top:12px}
 .mtext .status{margin-top:8px;display:flex;gap:10px;align-items:flex-start}
 .mtext .last{color:var(--tv-ink3);margin-bottom:12px;padding-bottom:12px;border-bottom:2px solid rgba(176,174,165,.34)}
+.mtext .mhead{color:var(--tv-ink);font-size:calc(34px*var(--fs));line-height:1.45}
 .mini{width:24px;height:24px;flex:none;margin-top:4px}
+/* A page of seven buttons, which then just fit on the screen */
+#menuPage.dense .mbtns{gap:8px}
+#menuPage.dense .mbtn{min-height:52px}
+/* The page for the display: rows of option tiles on the left, the preview on the right */
+#menuPage.wide .mcol{width:452px}
+#menuPage.wide .mbtns{width:296px}
+#menuPage.wide .mtext{white-space:normal;padding-top:0}
+.mgroup{margin-bottom:16px}
+.mlabel,.mprevcap{color:var(--tv-ink3);font-size:calc(22px*var(--fs));line-height:1.45}
+.mlabel{margin-bottom:6px}
+.mrow{display:flex;gap:12px}
+.mtile{position:relative;flex:none;width:104px;min-height:0;flex-direction:column;align-items:center;padding:7px 6px 5px;text-align:center}
+.mtile .tico{display:block;width:44px;height:44px}
+.mtile .tico svg,.mtile .tchk svg{display:block;width:100%;height:100%}
+.mtile .tlab{display:block;margin-top:2px;white-space:nowrap}
+.mtile .tchk{position:absolute;right:6px;top:6px;width:14px;height:14px;opacity:0}   /* The chosen option: a check mark, an outline and brighter ink */
+.mtile.s .tchk{opacity:1}
+.mprev{box-sizing:border-box;margin-top:calc(34px*var(--fs)*1.45 + 14px);border:2px solid rgba(176,174,165,.34);border-radius:8px;padding:8px 16px 14px;display:flex;flex-direction:column}
+.mprevbody{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:0}
+.mprevfig{flex:none;width:96px;height:96px}
+.mprevfig svg{display:block;width:96px;height:96px;overflow:visible}
+.mprevtxt{color:var(--tv-ink2);font-size:calc(34px*var(--fs));line-height:1.45;text-align:center;text-wrap:balance}
 /* Not TV interface from here: placeholder for the system settings, keyboard hint, phone frames, remote */
 #sys{position:absolute;inset:0;background:#33363b;color:#e4e4e4;display:grid;place-items:center;text-align:center;font-size:22px;line-height:1.7;white-space:pre-line;visibility:hidden}
 #kbd{position:absolute;left:50%;top:3px;transform:translateX(-50%);background:rgba(20,20,19,.9);color:#e8e6dc;font-size:12px;line-height:1.3;padding:2px 10px;border-radius:6px;border:1px solid #55534e;white-space:nowrap;display:none}
@@ -182,6 +205,9 @@ input[type=range]{width:100%;accent-color:var(--hot)}
 .btnstates{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px 18px}
 .btnstates figure{margin:0;background:#141413;border:1px solid var(--rule);border-radius:6px;padding:16px 18px 10px;--fs:1;--tv-ink:#FAF9F5;--tv-ink2:#E8E6DC;--tv-ink3:#B0AEA5;--tv-bg:#141413;font-family:var(--ui)}
 .btnstates figcaption{font-size:12px;color:var(--muted);margin-top:12px}
+.btnstates.tiles{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.btnstates.tiles .mtile{margin:0 auto}
+.tilefigs figure{min-width:120px}
 </style>
 </head>
 <body>
@@ -273,7 +299,7 @@ input[type=range]{width:100%;accent-color:var(--hot)}
       </div>
     </div>
     <div>
-      <h2>加载指示</h2>
+      <h2>加载动画</h2>
       <div class="row" id="variants"></div>
     </div>
     <div>
@@ -285,10 +311,10 @@ input[type=range]{width:100%;accent-color:var(--hot)}
       </div>
     </div>
     <div>
-      <h2>文案</h2>
+      <h2>文本风格</h2>
       <div class="row" id="copies">
-        <button class="chip" data-copy="default" aria-pressed="true">默认版</button>
-        <button class="chip" data-copy="elder" aria-pressed="false">长者版</button>
+        <button class="chip" data-copy="default" aria-pressed="true">默认</button>
+        <button class="chip" data-copy="elder" aria-pressed="false">长者</button>
       </div>
     </div>
     <div>
@@ -317,11 +343,11 @@ const TOKENS = {
     {id:'ink3', hex:'#B0AEA5', a:100, text:'family', use:'写给家人的括号提示；长时间后的第二行（那时底色已是纯色 bg）；图形的静止线条'},
     {id:'accent', hex:'#D97757', a:100, use:'陶土橙，只做点缀：月行的小圆点、潮线的月亮、S9 的小圆点。不写字，不铺大面积'},
     {id:'track', hex:'#B0AEA5', a:34, use:'图形里不动的底线（轨道、岸线、月亮的轮廓）'},
-    {id:'scrimSoft', hex:'#141413', a:62, use:'卡顿第一步：只有加载指示、还没有文字时的遮罩'},
+    {id:'scrimSoft', hex:'#141413', a:62, use:'卡顿第一步：只有加载动画、还没有文字时的遮罩'},
     {id:'scrimText', hex:'#141413', a:86, use:'有文字时盖在定格画面上的遮罩（最亮的画面上文字仍过 7:1）'},
     {id:'scrimFade1', hex:'#141413', a:92, use:'旧画面隐去 第 1 步'},
     {id:'scrimFade2', hex:'#141413', a:97, use:'旧画面隐去 第 2 步'},
-    {id:'scrimSolid', hex:'#141413', a:100, use:'旧画面隐去 第 3 步；S1、S2、S9、S12 的纯色底'},
+    {id:'scrimSolid', hex:'#141413', a:100, use:'旧画面隐去 第 3 步；S1、S2、S9、S12 的纯色底，唤醒时的 S3、S4 也是'},
     {id:'menuScrim', hex:'#141413', a:100, use:'维护菜单的底：不透明。背后是视频、提示还是白色的二维码，菜单都一样'},
     {id:'btn', hex:'#FAF9F5', a:9, use:'按钮底色（默认）'},
     {id:'btnFocus', hex:'#FAF9F5', a:100, use:'按钮底色（获得焦点）和焦点外圈；上面的字用 bg 色 #141413'},
@@ -341,14 +367,18 @@ const TOKENS = {
     {id:'bindSmall', sp:22, lh:1.45, ls:0, align:'左', lines:'标签 1，说明 3', maxw:536, color:'ink3', use:'「核对码」标签和写给家人的说明'},
     {id:'menuTitle', sp:34, lh:1.45, ls:0, align:'左', lines:'1', maxw:296, color:'ink', use:'菜单每一页的标题'},
     {id:'menuButton', sp:24, lh:1.4, ls:0, align:'左', lines:'1–2', maxw:'296（含左右各 20 内边距）', color:'ink2 / 焦点时 bg', use:'按钮文字'},
-    {id:'menuBody', sp:22, lh:1.45, ls:0, align:'左', lines:'不限，可滚动', maxw:512, color:'ink2', use:'菜单里的说明、状态、诊断信息；地址行同字号、不折行'}
+    {id:'menuBody', sp:22, lh:1.45, ls:0, align:'左', lines:'不限，可滚动', maxw:512, color:'ink2', use:'菜单里的说明、状态、诊断信息；地址行同字号、不折行，放不下时缩小字号'},
+    {id:'menuLabel', sp:22, lh:1.45, ls:0, align:'左', lines:'1', maxw:452, color:'ink3', use:'「显示」页每组选项上面的组名，和预览框里的「预览」'},
+    {id:'menuTile', sp:24, lh:1.4, ls:0, align:'居中', lines:'1', maxw:'104（含左右各 8 内边距）', color:'ink2 / 已选中 ink / 焦点时 bg', use:'「显示」页选项方块里的名称，在图标下面'}
   ],
   layout: {safeX:48, safeY:27, figX:480, figY:300, figBox:96, titleBottom:232, detailTop:368, gap:20},
   /* Sizes and positions of the binding screen and the menu, in dp */
   bind: {qrX:48, qrY:130, qr:280, colX:376, colW:536, colTop:27, colH:486, ruleGap:12, rule:2, dot:10, codeGap:16, helpGap:6},
-  menu: {padX:64, padRight:48, padY:32, colW:296, gap:40, textW:512, titleGap:14, qr:200, btnMinH:56, btnGap:10, btnPadX:20, btnRadius:8, ring:3, ringGap:4, focusScale:1.03, pressScale:.98, scrollStep:160},
+  menu: {padX:64, padRight:48, padY:32, colW:296, gap:40, textW:512, titleGap:14, qr:200, btnMinH:56, btnGap:10, denseMinH:52, denseGap:8, btnPadX:20, btnRadius:8, ring:3, ringGap:4, focusScale:1.03, pressScale:.98, scrollStep:160,
+    /* The page for the display: a wider left column with two rows of option tiles, and a preview on the right */
+    wideColW:452, previewW:356, previewPad:16, groupGap:16, labelGap:6, tileW:104, tileGap:12, tileIcon:44, tilePad:[9,8,7], tileLabelGap:2, tileCheck:14, tileCheckInset:8},
   hold: {x:480, y:300, plate:60, ring:40, stroke:3, ms:3000, seqMs:8000, armMs:5000},
-  time: {loaderDelay:1500, stallText:4000, waitText:1600, frameFade:[60,90,120], late:600}
+  time: {loaderDelay:1500, stallText:4000, waitText:1600, boundText:3000, bootHoldMax:500, frameFade:[60,90,120], late:600}
 };
 
 const COPY = {
@@ -376,14 +406,18 @@ const COPY = {
   S11label:'核对码',
   S11code:'482 015',
   S11help:'家人用手机扫码，填核对码和邀请码；\n也可以把画面拍照发给家人。\n（设置的人：按确认键打开菜单）',
-  bound:'绑定好了，马上开始播放',          /* A new sentence (proposed). Leave empty to show the S3 and S4 sentences after binding instead */
+  bound:'绑定好了，马上开始播放',          /* Shown when the television has just been bound, for at least three seconds */
   /* —— Maintenance menu —— */
   menu:{
-    title:'维护', items:['继续播放','系统设置','绑定电视','设为默认桌面','音轨','诊断信息'], back:'返回',
+    title:'维护', back:'返回',
+    /* The last item is there only while another app is the home screen of the television */
+    order:['resume','sys','bind','home','audio','display','diag','leave'],
+    items:{resume:'继续播放', sys:'系统设置', bind:'绑定电视', home:'设为默认桌面', audio:'音轨', display:'显示', diag:'诊断信息', leave:'退出直播桌面'},
     loading:'正在读取…', server:'tvb.example.com',
     bindStates:{bound:'已绑定', password:'使用旧密码播放', unbound:'未绑定'},
     bindDetails:(host,state,code)=>'服务器：'+host+'\n状态：'+state+'\n核对码：'+code+'\n\n绑定：手机扫码，填核对码和邀请码；\n也可以把画面拍照发给家人。',
     bindNoKey:host=>'服务器：'+host+'\n暂时读不到这台电视的密钥，正在重试，请稍等。',
+    bindDone:'✓ 绑定成功', bindDoneHelp:'这台电视可以直接播放了，不用再做别的。\n\n按确认键继续播放；不按的话，一分钟后自动回到播放画面。',
     homeScan:'1. 手机连接同一个 Wi-Fi，扫描二维码。\n2. 选左边的“打开开发者选项”，进入“无线调试”并打开，再选“使用配对码配对设备”。\n3. 把电视上的配对码填到手机页面，按手机上的提示操作。\n\n没有“开发者选项”时，先打开“关于”，在“Android TV 操作系统版本号”上连按 7 次确认键。\n“无线调试”打开后又自动关闭时，请让电视连接 Wi-Fi，只接网线不行。',
     homeUrl:'http://192.168.1.10:41234/0123456789abcdef/',
     homeStatus:{
@@ -393,6 +427,8 @@ const COPY = {
       failed:'没有成功，已经恢复原状。如果电视上还装有其他桌面 app，请先卸载它，再重试。'},
     homeNoNet:'没有可用的家庭网络。请先连接 Wi-Fi。', homeDev:'打开开发者选项', homeAbout:'打开“关于”',
     audioDefault:'跟随节目默认', audioTrack:n=>'音轨 '+n, audioNone:'开始播放后才能选择音轨', audioSel:t=>'✓ '+t,
+    /* The page for the display: two settings, each a row of options with an icon above its name */
+    display:{loader:'加载动画', loaders:{orbit:'月行', tide:'潮线', phase:'盈亏', random:'随机'}, copy:'文本风格', copies:{default:'默认', elder:'长者'}, preview:'预览'},
     diag:['直播桌面 Live Launcher 2.0.0（com.example.livelauncher）','系统：Android 14 / SDK 34 / 版本号','电视时间：2027-01-01 20:15:42 +08:00','网络：Wi-Fi，可上网',
       '播放：Playing','画面：1920×1080 avc1.640028','音轨 1 默认、正在播放','最近错误：NETWORK / ERROR_CODE_IO_NETWORK_CONNECTION_FAILED / UnknownHostException','未完成启动次数：0','最近崩溃：无'],
     diagSafe:['直播桌面 Live Launcher 2.0.0（com.example.livelauncher）','系统：Android 14 / SDK 34 / 版本号','电视时间：2027-01-01 20:15:42 +08:00','网络：Wi-Fi，可上网',
@@ -418,8 +454,8 @@ const EASE = {linear:'linear', enter:[.2,0,0,1], exit:[.4,0,1,1], reveal:[0,0,.2
 
 /* Motion table. dur and delay in milliseconds; kf holds keyframes on one common period: [percent of time, value, easing to the next frame]. */
 const MOTION = [
-  {id:'layer.in', name:'提示层进场', when:'从播放或黑屏进入任何提示（唤醒时的 S3/S4、直接进入 S8/S10、进入 S9）', el:'遮罩', props:'alpha：当前值 → 该画面的遮罩档位', dur:600, delay:0, ease:'enter', how:'属性动画', off:'直接到目标档位'},
-  {id:'fig.in', name:'图形进场', when:'图形从无到有', el:'图形容器（加载指示／安静图形／小圆点）', props:'alpha 0 → 1', dur:500, delay:100, ease:'enter', how:'属性动画', off:'直接显示静止形态'},
+  {id:'layer.in', name:'提示层进场', when:'从播放进入任何提示（直接进入 S8/S10、绑定成功的一句）。从黑屏进来时（唤醒的 S3/S4、S9）底色已经是纯色，只有图形和文字进场', el:'遮罩', props:'alpha：当前值 → 该画面的遮罩档位；一次等待里只加深，不变浅', dur:600, delay:0, ease:'enter', how:'属性动画', off:'直接到目标档位'},
+  {id:'fig.in', name:'图形进场', when:'图形从无到有', el:'图形容器（加载动画／安静图形／小圆点）', props:'alpha 0 → 1', dur:500, delay:100, ease:'enter', how:'属性动画', off:'直接显示静止形态'},
   {id:'text.in', name:'文字进场', when:'一行文字从无到有', el:'标题、说明的每一行', props:'alpha 0 → 1', dur:500, delay:200, ease:'enter', how:'属性动画', off:'直接显示'},
   {id:'text.out', name:'文字退场', when:'提示层还在，一行文字不再需要（如重试时「N 秒后自动重试」让出位置，行高保留）', el:'该行', props:'alpha → 0', dur:300, delay:0, ease:'exit', how:'属性动画', off:'直接隐藏'},
   {id:'swap.out', name:'换一句话 · 旧句', when:'同一位置的文字换成另一句', el:'该行', props:'alpha → 0', dur:140, delay:0, ease:'exit', how:'属性动画', off:'直接换字'},
@@ -429,37 +465,38 @@ const MOTION = [
   {id:'stall.dim', name:'卡顿 · 先暗一点', when:'播放中缓冲满 1.5 秒（同时播 fig.in）', el:'遮罩', props:'alpha 0 → 62%', dur:900, delay:0, ease:'move', how:'属性动画', off:'直接到 62%'},
   {id:'stall.text', name:'卡顿 · 出字', when:'缓冲满 4 秒（同时播 text.in）', el:'遮罩', props:'alpha 62% → 86%', dur:700, delay:0, ease:'move', how:'属性动画', off:'直接到 86%'},
   {id:'frame.fade', name:'旧画面隐去', when:'故障满 60、90、120 秒时各走一步', el:'遮罩', props:'alpha → 92% → 97% → 100%', dur:600, delay:0, ease:'move', how:'属性动画', off:'直接到该步'},
-  {id:'boot.glide', name:'接住启动图标 · 落位', when:'S1 或 S12 之后 S2 的第一帧：标记先原样画在屏幕正中 (480,270)，与系统启动窗口的图标重合', el:'正中的标记', props:'translationY 0 → 30 dp（落到加载指示的圆心）', dur:480, delay:0, ease:'move', how:'属性动画', off:'不画标记，直接显示 S2'},
-  {id:'boot.fade', name:'接住启动图标 · 交棒', when:'同上。加载指示的 fig.in 延迟 240，文字的 text.in 延迟 320', el:'正中的标记', props:'alpha 1 → 0', dur:240, delay:240, ease:'linear', how:'属性动画', off:'同上'},
-  {id:'fig.cross.out', name:'图形互换 · 旧', when:'加载指示 ⇄ 安静图形 ⇄ 小圆点', el:'旧图形', props:'alpha → 0', dur:200, delay:0, ease:'exit', how:'属性动画', off:'直接换'},
+  {id:'boot.hold', name:'接住启动图标 · 等启动窗口', when:'S1 或 S12 之后 S2 的第一帧：标记原样画在屏幕正中 (480,270)，与系统启动窗口的图标重合；此时没有文字，也没有加载动画', el:'正中的标记', props:'不动，等系统的启动窗口消失；最多等 500 ms（原型里按 300 ms 演示）', dur:300, delay:0, ease:'linear', how:'SplashScreen 的退出回调，加一个 500 ms 的保底', off:'不画标记，直接显示 S2'},
+  {id:'boot.glide', name:'接住启动图标 · 落位', when:'启动窗口消失的那一刻（boot.hold 之后）', el:'正中的标记', props:'translationY 0 → 30 dp（落到加载动画的圆心）', dur:480, delay:0, ease:'move', how:'属性动画', off:'同上'},
+  {id:'boot.fade', name:'接住启动图标 · 交棒', when:'同上。加载动画的 fig.in 延迟 240，文字的 text.in 延迟 320，都从启动窗口消失算起', el:'正中的标记', props:'alpha 1 → 0', dur:240, delay:240, ease:'linear', how:'属性动画', off:'同上'},
+  {id:'fig.cross.out', name:'图形互换 · 旧', when:'加载动画 ⇄ 安静图形 ⇄ 小圆点', el:'旧图形', props:'alpha → 0', dur:200, delay:0, ease:'exit', how:'属性动画', off:'直接换'},
   {id:'fig.cross.in', name:'图形互换 · 新', when:'同上', el:'新图形', props:'alpha 0 → 1', dur:300, delay:100, ease:'enter', how:'属性动画', off:'直接换'},
   {id:'loop.orbit', name:'循环 · 月行', when:'等待中（S2、S3、S4、S7）', el:'orbit-turn', props:'rotation，支点 (48,48)；orbit-tail 的 trim 固定为 0.75–1', dur:3200, delay:0, ease:'linear', loop:true, kf:{rot:[[0,0,'linear'],[100,360]]}, how:'矢量动画（组旋转）或属性动画', off:'静止形态'},
   {id:'loop.tide', name:'循环 · 潮线', when:'同上', el:'tide-line', props:'trimPathStart、trimPathEnd', dur:5600, delay:0, ease:'linear', loop:true, kf:{b:[[0,0,'linear'],[50,1,'linear'],[100,1]], a:[[0,0,'linear'],[50,0,'linear'],[100,1]]}, how:'矢量动画（trim）', off:'静止形态'},
   {id:'loop.phase', name:'循环 · 盈亏', when:'同上', el:'phase-lit', props:'pathData：在“月牙”(k=0.5) 与“满月”(k=−1) 两条路径之间变形', dur:6400, delay:0, ease:'breath', loop:true, kf:{k:[[0,.5,'breath'],[50,-1,'breath'],[100,.5]]}, how:'矢量动画（路径变形）', off:'静止形态'},
   {id:'loop.dot', name:'循环 · 小圆点', when:'S9 安全模式', el:'dot', props:'fillAlpha', dur:5600, delay:0, ease:'breath', loop:true, kf:{alpha:[[0,.45,'breath'],[50,1,'breath'],[100,.45]]}, how:'属性动画（alpha）', off:'alpha 1，不动'},
-  {id:'count.enter', name:'转入倒计时', when:'S3/S4 → S8（会自己好的那一类）', el:'加载指示', props:'各变体的参数：当前值 → 倒计时形态。月行先把这一圈转完（时长另加 900×剩余圈数）', dur:600, delay:0, ease:'move', how:'自绘或矢量动画 + setCurrentFraction', off:'直接画出倒计时形态'},
-  {id:'count.grow', name:'倒计时 · 新一轮', when:'剩余秒数变大', el:'加载指示', props:'进度 f：当前值 → 1', dur:400, delay:0, ease:'move', how:'同上', off:'直接到 1'},
-  {id:'count.step', name:'倒计时 · 每秒', when:'收到整数 N', el:'加载指示', props:'进度 f：当前值 → (N−1)/总时长', dur:1000, delay:0, ease:'linear', how:'同上', off:'每秒直接跳到 N/总时长'},
-  {id:'count.exit', name:'转回循环', when:'S8 → S3，或剩余秒数提前归零', el:'加载指示', props:'各参数：当前值 → 循环当前相位的值；旋转立即开始', dur:400, delay:0, ease:'move', how:'同上', off:'静止形态'},
+  {id:'count.enter', name:'转入倒计时', when:'S3/S4 → S8（会自己好的那一类）', el:'加载动画', props:'各变体的参数：当前值 → 倒计时形态。月行先把这一圈转完（时长另加 900×剩余圈数）', dur:600, delay:0, ease:'move', how:'自绘或矢量动画 + setCurrentFraction', off:'直接画出倒计时形态'},
+  {id:'count.grow', name:'倒计时 · 新一轮', when:'剩余秒数变大', el:'加载动画', props:'进度 f：当前值 → 1', dur:400, delay:0, ease:'move', how:'同上', off:'直接到 1'},
+  {id:'count.step', name:'倒计时 · 每秒', when:'收到整数 N', el:'加载动画', props:'进度 f：当前值 → (N−1)/总时长', dur:1000, delay:0, ease:'linear', how:'同上', off:'每秒直接跳到 N/总时长'},
+  {id:'count.exit', name:'转回循环', when:'S8 → S3，或剩余秒数提前归零', el:'加载动画', props:'各参数：当前值 → 循环当前相位的值；旋转立即开始', dur:400, delay:0, ease:'move', how:'同上', off:'静止形态'},
   {id:'quality.fade', name:'画质切换', when:'新解码器出第一帧后 60 毫秒；静止图最多盖 2 秒', el:'最后一帧的静止拷贝', props:'alpha 1 → 0，整屏均匀', dur:300, delay:60, ease:'move', how:'属性动画', off:'直接移除'},
-  {id:'late.dim', name:'长时间 · 调暗', when:'故障满 10 分钟后的下一次状态转换（S9 不做）', el:'标题、说明、图形', props:'标题 ink → ink2；说明 ink2 → ink3；图形 alpha → 70%', dur:600, delay:0, ease:'move', how:'属性动画（颜色、alpha）', off:'直接到位'},
-  {id:'late.shift', name:'长时间 · 换位', when:'同上，之后每 10 分钟至多一次，只在状态转换的瞬间', el:'内容整体（标题+图形+说明）', props:'translation 跳到下一个偏移量，不做过渡', dur:0, delay:0, ease:'linear', how:'setTranslation', off:'相同'},
+  {id:'late.dim', name:'长时间 · 调暗', when:'S8：故障满 10 分钟后的下一次状态转换。S10：没有状态转换，满 10 分钟就做。S7、S9 不做', el:'标题、说明、图形', props:'标题 ink → ink2；说明 ink2 → ink3；图形 alpha → 70%', dur:600, delay:0, ease:'move', how:'属性动画（颜色、alpha）', off:'直接到位'},
+  {id:'late.shift', name:'长时间 · 换位', when:'同上，之后每 10 分钟至多一次。S8 只在状态转换的瞬间；S10 到点就换', el:'内容整体（标题+图形+说明）', props:'translation 跳到下一个偏移量，不做过渡', dur:0, delay:0, ease:'linear', how:'setTranslation', off:'相同'},
   {id:'cut', name:'直接切换', when:'S1、S12（进程没了，来不及动）', el:'整屏', props:'立刻变成纯色底', dur:0, delay:0, ease:'linear', how:'—', off:'相同'},
   /* —— Binding screen and menu —— */
   {id:'bind.in', name:'绑定画面进场', when:'进入 S11：二维码准备好的那一刻（之前的提示继续显示到这时）', el:'绑定画面整层（不透明）', props:'alpha 0 → 1', dur:500, delay:0, ease:'enter', how:'属性动画', off:'直接显示'},
-  {id:'bind.ok', name:'绑定成功', when:'查询得知已绑定、状态变成 S3 的同一刻。下面的提示层同时换成“加载指示 + 一句话”，纯色底', el:'绑定画面整层', props:'alpha 1 → 0', dur:400, delay:0, ease:'exit', how:'属性动画', off:'直接移除'},
+  {id:'bind.ok', name:'绑定成功', when:'查询得知已绑定、状态变成 S3 的同一刻。下面的提示层同时换成“加载动画 + 一句话”，纯色底；这句话至少停留 3 秒', el:'绑定画面整层', props:'alpha 1 → 0', dur:400, delay:0, ease:'exit', how:'属性动画', off:'直接移除'},
   {id:'loop.bind', name:'绑定画面 · 等手机', when:'S11 显示期间', el:'分隔线左端的小圆点（10×10 dp）', props:'alpha', dur:5600, delay:0, ease:'breath', loop:true, kf:{alpha:[[0,.45,'breath'],[50,1,'breath'],[100,.45]]}, how:'属性动画（alpha）', off:'alpha 1，不动'},
   {id:'hold.in', name:'长按进度 · 出现', when:'八个方向键输完后 5 秒内按下确认键的那一刻', el:'长按进度（衬底 + 圆环）', props:'alpha 0 → 1', dur:120, delay:0, ease:'enter', how:'属性动画', off:'直接显示'},
   {id:'hold.fill', name:'长按进度 · 走满', when:'按住期间', el:'hold-arc', props:'trimPathEnd 0 → 1', dur:3000, delay:0, ease:'linear', how:'矢量动画（trim）或自绘', off:'不动，只显示底环；满 3 秒照常打开菜单'},
   {id:'hold.out', name:'长按进度 · 消失', when:'松手，或满 3 秒', el:'长按进度', props:'立刻移除，没有过渡', dur:0, delay:0, ease:'linear', how:'setVisibility', off:'相同'},
   {id:'menu.open', name:'菜单打开', when:'长按满 3 秒；或在 S10、S11 上按下确认键。按键的同一瞬间焦点已在「继续播放」上', el:'菜单整层（遮罩 + 内容）', props:'alpha 0 → 1', dur:160, delay:0, ease:'enter', how:'属性动画', off:'直接显示'},
   {id:'menu.close', name:'菜单关闭', when:'「继续播放」、主菜单上按返回、Home、超时', el:'菜单整层', props:'alpha → 0', dur:120, delay:0, ease:'exit', how:'属性动画', off:'直接移除'},
-  {id:'menu.page', name:'菜单换页', when:'进入子页或返回主菜单：旧页立刻移除，新页已可操作', el:'新的一页', props:'alpha 0.3 → 1', dur:120, delay:0, ease:'enter', how:'属性动画', off:'直接显示'},
-  {id:'menu.scroll', name:'菜单滚动', when:'焦点移到屏幕外的按钮；或焦点已在第一个／最后一个按钮时再按上／下（每次 160 dp）', el:'菜单内容', props:'scrollY：当前值 → 目标', dur:160, delay:0, ease:'move', how:'ScrollView.smoothScrollTo 或属性动画', off:'直接到位'},
-  {id:'btn.focus', name:'按钮 · 得到焦点', when:'焦点移到这个按钮', el:'该按钮自己', props:'底色 btn → btnFocus；文字 ink2 → bg；外圈 alpha 0 → 1；缩放 1 → 1.03', dur:120, delay:0, ease:'enter', how:'StateListAnimator + 颜色过渡', off:'直接到位'},
+  {id:'menu.page', name:'菜单换页', when:'进入子页或返回主菜单；「绑定电视」页开着时绑定成功，整页换成「✓ 绑定成功」。旧页立刻移除，新页已可操作', el:'新的一页', props:'alpha 0.3 → 1', dur:120, delay:0, ease:'enter', how:'属性动画', off:'直接显示'},
+  {id:'menu.scroll', name:'菜单滚动', when:'焦点移到屏幕外的按钮；焦点回到第一行时滚到顶；或焦点已在第一行／最后一行时再按上／下（每次 160 dp）', el:'菜单内容', props:'scrollY：当前值 → 目标', dur:160, delay:0, ease:'move', how:'ScrollView.smoothScrollTo 或属性动画', off:'直接到位'},
+  {id:'btn.focus', name:'按钮 · 得到焦点', when:'焦点移到这个按钮，或「显示」页的这个选项方块', el:'该按钮自己', props:'底色 btn → btnFocus；文字和图标 ink2 → bg；外圈 alpha 0 → 1；缩放 1 → 1.03', dur:120, delay:0, ease:'enter', how:'StateListAnimator + 颜色过渡', off:'直接到位'},
   {id:'btn.blur', name:'按钮 · 失去焦点', when:'焦点离开这个按钮', el:'该按钮自己', props:'与 btn.focus 相反', dur:120, delay:0, ease:'exit', how:'同上', off:'直接到位'},
   {id:'btn.press', name:'按钮 · 按下确认键', when:'确认键按下；松开时执行并回到焦点状态', el:'该按钮自己', props:'底色 btnFocus → btnPress；缩放 1.03 → 0.98', dur:80, delay:0, ease:'move', how:'同上', off:'直接到位'},
-  {id:'loop.mini', name:'循环 · 小加载指示', when:'菜单里「正在读取…」和手机操作进行中', el:'mini-turn', props:'rotation，支点 (12,12)', dur:3200, delay:0, ease:'linear', loop:true, kf:{rot:[[0,0,'linear'],[100,360]]}, how:'矢量动画（组旋转）', off:'静止：完整的小圆环'},
+  {id:'loop.mini', name:'循环 · 小加载动画', when:'菜单里「正在读取…」和手机操作进行中', el:'mini-turn', props:'rotation，支点 (12,12)', dur:3200, delay:0, ease:'linear', loop:true, kf:{rot:[[0,0,'linear'],[100,360]]}, how:'矢量动画（组旋转）', off:'静止：完整的小圆环'},
   /* ⚓ End of the MOTION registry: append above this line */
 ];
 const M = Object.fromEntries(MOTION.map(m=>[m.id,m]));
@@ -502,8 +539,10 @@ const FIGURES = {
 </svg>`
   /* —— Icon, silhouette, banner, launch window —— */
   ,iconFg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
-  <path id="icon-moon" d="M54 33a9 9 0 1 1 0 18a9 9 0 1 1 0-18" fill="#D97757"/>
-  <path id="icon-tide" d="M24 68c7.5-6 12.5-6 20 0s12.5 6 20 0s12.5-6 20 0" fill="none" stroke="#FAF9F5" stroke-width="5" stroke-linecap="round"/>
+  <g id="icon-mark" transform="translate(5.4 5.4) scale(0.9)">
+    <path id="icon-moon" d="M54 33a9 9 0 1 1 0 18a9 9 0 1 1 0-18" fill="#D97757"/>
+    <path id="icon-tide" d="M24 68c7.5-6 12.5-6 20 0s12.5 6 20 0s12.5-6 20 0" fill="none" stroke="#FAF9F5" stroke-width="5" stroke-linecap="round"/>
+  </g>
 </svg>`,
   iconMono: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <path id="mono-moon" d="M12 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6" fill="#FFFFFF"/>
@@ -518,8 +557,41 @@ const FIGURES = {
   <path id="splash-moon" d="M144 116a10 10 0 1 1 0 20a10 10 0 1 1 0-20" fill="#D97757"/>
   <path id="splash-tide" d="M108 160c9-7 15-7 24 0s15 7 24 0s15-7 24 0" fill="none" stroke="#FAF9F5" stroke-width="5" stroke-linecap="round"/>
 </svg>`
+  /* —— Icons of the option tiles on the page for the display: 44×44 dp. currentColor is the color of the tile's text —— */
+  ,tOrbit: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="44" height="44">
+  <path id="t-orbit-track" d="M22 8a14 14 0 1 1 0 28a14 14 0 1 1 0-28" fill="none" stroke="currentColor" stroke-opacity="0.34" stroke-width="2.5"/>
+  <path id="t-orbit-tail" d="M8 22a14 14 0 0 1 14-14" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+  <path id="t-orbit-moon" d="M22 4a4 4 0 1 1 0 8a4 4 0 1 1 0-8" fill="#D97757"/>
+</svg>`,
+  tTide: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="44" height="44">
+  <path id="t-tide-moon" d="M22 7.5a5.5 5.5 0 1 1 0 11a5.5 5.5 0 1 1 0-11" fill="#D97757"/>
+  <path id="t-tide-line" d="M4 31c4.5-3.5 7.5-3.5 12 0s7.5 3.5 12 0s7.5-3.5 12 0" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+</svg>`,
+  tPhase: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="44" height="44">
+  <path id="t-phase-rim" d="M22 7a12 12 0 1 1 0 24a12 12 0 1 1 0-24" fill="none" stroke="currentColor" stroke-opacity="0.34" stroke-width="2.5"/>
+  <path id="t-phase-lit" d="M22 7C28.63 7 34 12.37 34 19C34 25.63 28.63 31 22 31C25.32 31 28 25.63 28 19C28 12.37 25.32 7 22 7Z" fill="currentColor"/>
+  <path id="t-phase-sea" d="M9 38h26" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+</svg>`,
+  tRandom: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="44" height="44">
+  <path id="t-random-down" d="M7 14h5c8 0 10 16 18 16h7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  <path id="t-random-up" d="M7 30h5c8 0 10-16 18-16h7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  <path id="t-random-heads" d="M33 10l4 4l-4 4M33 26l4 4l-4 4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`,
+  tDefault: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="44" height="44">
+  <path id="t-default-lines" d="M9 13h26M9 22h26M9 31h15" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+</svg>`,
+  tElder: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="44" height="44">
+  <path id="t-elder-lenses" d="M13.5 18a7 7 0 1 1 0 14a7 7 0 1 1 0-14M30.5 18a7 7 0 1 1 0 14a7 7 0 1 1 0-14" fill="none" stroke="currentColor" stroke-width="3"/>
+  <path id="t-elder-bridge" d="M20 23.2c1.2-1.4 2.8-1.4 4 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  <path id="t-elder-arms" d="M6.8 23l-1.8-9M37.2 23l1.8-9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+</svg>`,
+  tCheck: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="14" height="14">
+  <path id="t-check" d="M2.5 7.5l3 3l6-6.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`
   /* ⚓ End of the FIGURES registry: append above this line */
 };
+/* A figure for the page itself: without ids, which stay in the source only, and as large as its box */
+const rawFig=key=>FIGURES[key].replace(/ id="[^"]*"/g,'').replace(/width="\d+" height="\d+"/,'width="100%" height="100%"');
 
 /* Easing and keyframe sampling */
 const EZ = (()=>{ const c={}; function bez(p){ if(p==='linear') return t=>t; const [x1,y1,x2,y2]=p;
@@ -554,6 +626,8 @@ const VARIANTS = {
     render(e,p){ e['phase-lit'].setAttribute('d',phasePath(p.k)); }}
 };
 const VARIANT_IDS=['orbit','tide','phase'], RECOMMENDED='orbit';
+/* Random: another variant than the one before */
+const otherVariant=cur=>{ const o=VARIANT_IDS.filter(v=>VARIANTS[v]!==cur); return o[Math.floor(Math.random()*o.length)]; };
 
 /* Virtual clock: pause and fast forward act on this one clock only; motion is defined by time */
 const CLK={t:0,speed:1,paused:false,timers:[],loaders:new Set(),anims:new Set(),hooks:[]};
@@ -630,37 +704,45 @@ const VID=(()=>{ const c=$('#video'),g=c.getContext('2d'); let t=3,scene='normal
 
 /* ═════ 4. Presentation rules: from the signal the app gives to what the screen should hold. All behavior changes of the redesign live here ═════
    Signal sig: s state; kind of failure; n whole seconds left; age seconds since the failure began; buf milliseconds of buffering during playback;
-   wait milliseconds since entering S3; known whether the total wait is known; icon whether S1 shows the system launch window. */
-const MEM={ep:null,kind:null,said:false};
+   wait milliseconds since entering S3; known whether the total wait is known; icon whether S1 shows the system launch window;
+   bound whether the television has just been bound while it played with the old password; off whether S1 is a dark screen after standby instead of a new process. */
+const MEM={ep:null,kind:null,said:false,floor:0,boundAt:null};
 function derive(sig){
   const T=TOKENS.time, v={key:sig.s, sk:sig.s, scrim:0, fig:'none', title:'', l1:null, l2:null, n:null, known:true, cut:false, icon:false, bind:false, age:sig.age||0};
   const wait=(title,l1,l2)=>{ v.fig='loop'; v.title=title; v.l1=l1||null; v.l2=l2||null; };
   const fade=a=>a>=T.frameFade[2]?1:a>=T.frameFade[1]?.97:a>=T.frameFade[0]?.92:.86;
   switch(sig.s){
-    case 'S1': case 'S12': v.scrim=1; v.cut=true; v.icon=!!sig.icon; MEM.ep='boot'; MEM.said=false; break;
+    case 'S1': case 'S12': v.scrim=1; v.cut=true; v.icon=!!sig.icon; MEM.ep=sig.off?null:'boot'; MEM.said=false; MEM.boundAt=null; break;   /* off: the screen was dark, the process is the old one */
     case 'S2': v.scrim=1; wait(TXT.S2,{t:TXT.L}); MEM.ep='boot'; break;
     case 'S3': case 'S4':
+      if(sig.bound&&MEM.ep!=='bind'){ MEM.ep='bind'; MEM.boundAt=null; }
       if(MEM.ep==='boot'){ v.scrim=1; wait(TXT.S2,{t:TXT.L}); v.key='S2'; }       /* One sentence for the whole start-up */
-      else if(MEM.ep==='bind'){ v.scrim=1; wait(TXT.bound||TXT[sig.s]); v.key='S11ok'; }   /* Just bound: one sentence on the plain background until the first frame */
+      else if(MEM.ep==='bind'){ if(MEM.boundAt===null) MEM.boundAt=CLK.t;          /* Just bound: one sentence, on the plain background if the binding screen was there before */
+        v.scrim=.86; wait(TXT.bound); v.key='S11ok'; }
       else if(MEM.ep==='fail'){ const k=TXT.fail[MEM.kind];                       /* The title stays during a failure; the countdown line steps aside */
         v.scrim=fade(v.age); v.title=k.title; v.fig=k.person?'quiet':'loop';
         v.l1={t:'',hold:true}; v.l2=k.person?null:{t:TXT.L}; v.key='S8'; }
-      else { v.scrim=.86; v.fig='loop';                                            /* Wake-up: the loader alone first, words only after 1.6 seconds */
+      else if(MEM.ep==='stall'){ v.scrim=.86; wait(TXT.S7); v.key='S7'; }          /* The stream starts anew inside a stall: the same wait for the viewer */
+      else { v.scrim=1; v.fig='loop';                                              /* Wake-up: the screen was dark, so the background is plain. The loader alone first, words only after 1.6 seconds */
         if(sig.wait>=T.waitText||MEM.said){ v.title=COPY[sig.s]; MEM.said=true; } }
       break;
     case 'S5':
-      if(sig.buf>=T.stallText){ v.scrim=.86; wait(TXT.S7); v.key='S7'; }
-      else if(sig.buf>=T.loaderDelay){ v.scrim=.62; v.fig='loop'; v.key='S6'; }
-      else { MEM.ep=null; MEM.said=false; }
+      if(MEM.ep==='bind'&&MEM.boundAt!==null&&CLK.t-MEM.boundAt<T.boundText){ v.scrim=.86; wait(TXT.bound); v.key='S11ok'; }   /* The only sentence that outlasts the first frame; picture and sound do not wait for it */
+      else if(sig.buf>=T.stallText){ v.scrim=.86; wait(TXT.S7); v.key='S7'; MEM.ep='stall'; }
+      else if(sig.buf>=T.loaderDelay){ v.scrim=.62; v.fig='loop'; v.key='S6'; MEM.ep='stall'; }
+      else { MEM.ep=null; MEM.said=false; MEM.boundAt=null; }
       break;
     case 'S8': { const k=TXT.fail[sig.kind]; MEM.ep='fail'; MEM.kind=sig.kind;
       v.scrim=fade(v.age); v.title=k.title; v.fig=k.person?'quiet':'count'; v.n=sig.n; v.known=sig.known!==false;
       v.l1={t:TXT.R(sig.n),key:'R'}; v.l2=k.person?null:{t:TXT.L}; break; }
-    case 'S11': v.scrim=1; v.bind=true; MEM.ep='bind'; MEM.said=true; break;          /* The binding screen is opaque; the prompt layer below is emptied */
+    case 'S11': v.scrim=1; v.bind=true; MEM.ep='bind'; MEM.boundAt=null; MEM.said=true; break;   /* The binding screen is opaque; the prompt layer below is emptied */
     case 'S9': v.scrim=1; v.fig='dot'; v.title=TXT.S9; v.l1={t:TXT.L}; v.age=0; MEM.ep=null; MEM.said=true; break;
     case 'S10': { const h=TXT.S10help.split('\n'); v.scrim=fade(v.age); v.fig='quiet'; v.title=TXT.S10;
       v.l1={t:h[0]}; v.l2={t:h[1],cls:'family'}; MEM.ep=null; MEM.said=true; break; }
   }
+  /* Within one wait the scrim only gets darker, until the picture is back */
+  const gone=v.scrim===0&&!v.title&&v.fig==='none';
+  MEM.floor=gone?0:Math.max(MEM.floor,v.scrim); v.scrim=MEM.floor;
   return v;
 }
 
@@ -677,15 +759,17 @@ function setLine(el,next,how){ next=next||{t:''}; const prev=el._v||{t:''};
   if(next.key&&prev.key===next.key&&prev.t&&how!=='cut'){ prev.t=next.t; if(!el._busy) write(); return; }   /* Countdown digits: the text is replaced, nothing fades */
   el._v=next; el._busy=false;
   if(how==='cut'){ write(); tween(el,'opacity',next.t?1:0,'cut'); }
-  else if(!prev.t){ write(); tween(el,'opacity',1,'text.in',how==='boot'?120:0); }
+  else if(!prev.t){ write(); tween(el,'opacity',1,'text.in',how==='boot'?120+M['boot.hold'].dur:0); }
   else if(!next.t) tween(el,'opacity',0,how==='out'?'layer.out':'text.out',0,()=>{ if(el._v===next&&!next.hold) write(); });
   else { el._busy=true; tween(el,'opacity',0,'swap.out',0,()=>{ if(el._v!==next) return; el._busy=false; write(); tween(el,'opacity',1,'swap.in'); }); }
 }
-function setFigure(next,how){ const a=EL.figs[CUR.fig], b=EL.figs[next];
-  if(UI.random&&b===EL.figs.loop&&CUR.fig==='none') LOADER.setVariant(randomVariant());   /* Random: another variant for each new wait, never during one */
+function setFigure(next,how){ const a=EL.figs[CUR.fig], b=EL.figs[next], loads=next==='loop'||next==='count';
+  /* Random: another variant for each new wait, never during one. A loader that is still fading away from the wait before stays what it is */
+  if(UI.random&&loads&&!setFigure.loading&&getComputedStyle(EL.figs.loop).opacity==='0') LOADER.setVariant(otherVariant(LOADER.v));
+  setFigure.loading=loads||(!!setFigure.loading&&next!=='none');
   if(a!==b){ const both=a&&b;
     if(a) tween(a,'opacity',0,how==='cut'?'cut':how==='out'?'layer.out':'fig.cross.out');
-    if(b) tween(b,'opacity',1,how==='cut'?'cut':both?'fig.cross.in':'fig.in',how==='boot'?140:0); }
+    if(b) tween(b,'opacity',1,how==='cut'?'cut':both?'fig.cross.in':'fig.in',how==='boot'?140+M['boot.hold'].dur:0); }
   if(next==='loop'||next==='count') LOADER.setMode(next);
   else if(how==='cut') LOADER.setMode('still');
   else after(450,()=>{ if(CUR.fig!=='loop'&&CUR.fig!=='count') LOADER.setMode('still'); });   /* No loop keeps running once the fade is over */
@@ -696,8 +780,8 @@ function apply(v){
   const how=v.cut?'cut':gone?'out':boot?'boot':'';
   if(v.scrim!==CUR.scrim) tween(EL.scrim,'opacity',v.scrim, how==='cut'?'cut':gone?'layer.out':
     v.scrim===.62?'stall.dim':CUR.scrim===.62?'stall.text':CUR.scrim>=.86&&v.scrim>.86?'frame.fade':'layer.in');
-  if(boot&&!OFF){ const h=EL.hand; tween(h,'opacity',1,'cut'); tween(h,'transform','translateY(0px)','cut');   /* Pick up the icon in the middle of the screen */
-    tween(h,'transform','translateY(30px)','boot.glide'); tween(h,'opacity',0,'boot.fade'); }
+  if(boot&&!OFF){ const h=EL.hand, hold=M['boot.hold'].dur; tween(h,'opacity',1,'cut'); tween(h,'transform','translateY(0px)','cut');   /* The mark alone, in the place of the launch window's icon, until that window is gone */
+    tween(h,'transform','translateY(30px)','boot.glide',hold); tween(h,'opacity',0,'boot.fade',hold); }
   else if(v.sk!==CUR.sk||how==='cut'){ tween(EL.hand,'opacity',v.icon?1:0,'cut'); tween(EL.hand,'transform','translateY(0px)','cut'); }
   if(!!v.bind!==!!CUR.bind) tween(EL.bind,'opacity',v.bind?1:0,how==='cut'?'cut':v.bind?'bind.in':'bind.ok');
   setFigure(v.fig,how);
@@ -706,8 +790,8 @@ function apply(v){
   if(gone){ if(CUR.scrim!==0||CUR.fig!=='none') after(M['layer.out'].dur+50,()=>{ if(CUR.scrim!==0||CUR.fig!=='none') return;   /* Nothing jumps while leaving; reset after the fade */
       shiftIdx=0; EL.content.classList.remove('late'); EL.content.style.transform='';
       [EL.d1,EL.d2].forEach(el=>{ if(!el._v||!el._v.t) el.textContent=''; }); }); }
-  else if(v.sk!==CUR.sk||v.force){                                                 /* Long failures: dim and shift only at the instant of a state change */
-    const late=v.age>=TOKENS.time.late&&v.sk!=='S9'&&!v.cut, idx=late?Math.floor(v.age/TOKENS.time.late):0;
+  else if(v.sk!==CUR.sk||v.force||v.sk==='S10'){                                   /* Long failures: dim and shift only at the instant of a state change. S10 has none, so it follows its clock */
+    const late=v.age>=TOKENS.time.late&&(v.sk==='S10'||MEM.ep==='fail')&&!v.cut, idx=late?Math.floor(v.age/TOKENS.time.late):0;
     EL.content.classList.toggle('late',late);
     if(idx!==shiftIdx){ shiftIdx=idx; const [x,y]=SHIFTS[idx%SHIFTS.length];
       const dy=y<0?-Math.min(-y,Math.max(0,EL.title.offsetTop-TOKENS.layout.safeY)):y;   /* Never out of the safe area */
@@ -739,18 +823,9 @@ button{width:100%;margin-top:1rem;padding:.875rem;font:inherit;font-size:1.125re
 [hidden]{display:none}
 @media (prefers-color-scheme:dark){html{background:#141413}.p{--bg:#141413;--ink:#faf9f5;--soft:#b0aea5;--line:#5e5d59;--field:#1f1e1d}}`;
 const DEVICE_ID=btoa('television-example-device-id-001').replace(/=+$/,'');
-const bindMsg=(kind,text)=>`<p class="msg ${kind}" role="status">${kind==='done'?ICO_DONE:ICO_REST}<span>${text}</span></p>\n`;
-const bindForm=code=>`<p>只有您自己正看着这台电视时才继续。</p>
-<form method="post" action="/bind" autocomplete="off">
-<input type="hidden" name="device" value="${DEVICE_ID}">
-<label for="check">电视上显示的六位核对码</label>
-<input id="check" name="check" inputmode="numeric" maxlength="12" required>
-<label for="code">邀请码</label>
-<input id="code" name="code" value="${code}" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="32" placeholder="XXXX-XXXX-XXXX" required>
-<button type="submit">绑定</button>
-</form>
-<p class="note">没有邀请码时，把这个设备编号发给管理员：<br><span class="id">${DEVICE_ID}</span></p>
-<script>
+/* The only script of the binding page: it writes the invitation code as it was printed. The page carries the text of this function,
+   and the previews call the function itself with their shadow root in the place of the document */
+const BIND_SCRIPT=function(document){
 const code=document.getElementById('code');
 const plain=text=>text.normalize('NFKC').replace(/[^0-9a-z]/gi,'').toUpperCase();
 function tidy(){
@@ -763,6 +838,21 @@ if(document.activeElement===code)code.setSelectionRange(at,at);
 code.addEventListener('input',event=>{if(!event.isComposing||/Android/.test(navigator.userAgent))tidy();});
 code.addEventListener('compositionend',tidy);
 tidy();
+};
+const BIND_SCRIPT_TEXT=(t=>t.slice(t.indexOf('{')+2,t.lastIndexOf('}')-1))(BIND_SCRIPT.toString());
+const bindMsg=(kind,text)=>`<p class="msg ${kind}" role="status">${kind==='done'?ICO_DONE:ICO_REST}<span>${text}</span></p>\n`;
+const bindForm=code=>`<p>只有您自己正看着这台电视时才继续。</p>
+<form method="post" action="/bind" autocomplete="off">
+<input type="hidden" name="device" value="${DEVICE_ID}">
+<label for="check">电视上显示的六位核对码</label>
+<input id="check" name="check" inputmode="numeric" maxlength="12" required>
+<label for="code">邀请码</label>
+<input id="code" name="code" value="${code}" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="32" placeholder="XXXX-XXXX-XXXX" required>
+<button type="submit">绑定</button>
+</form>
+<p class="note">没有邀请码时，把这个设备编号发给管理员：<br><span class="id">${DEVICE_ID}</span></p>
+<script>
+${BIND_SCRIPT_TEXT}
 <\/script>\n`;
 const BIND_REPLACE=`<form method="post" action="/bind">
 <input type="hidden" name="device" value="${DEVICE_ID}">
@@ -942,6 +1032,7 @@ function mountPage(host,html,dark){ const r=host.shadowRoot||host.attachShadow({
   const a=html.indexOf('<style>')+7, b=html.indexOf('</style>'), css=html.slice(a,b), k=css.indexOf(DARK_MARK);
   const body=html.slice(b+8).replace(/<script>[\s\S]*<\/script>/,'').replace(/<\/?(head|body|html)>/g,'').replace(/\{\{(DISABLE|RESTORE)\}\}/g,m=>SAMPLE_CMD[m]);
   r.innerHTML='<style>'+css.slice(0,k)+(dark?css.slice(k+DARK_MARK.length,css.lastIndexOf('}')):'')+'</style>'+body;
+  if(r.getElementById('check')&&r.getElementById('code')) BIND_SCRIPT(r);             /* The form of the binding page: its script really runs. The other page would ask the television, so its states are set by hand */
   if(!host._wired){ host._wired=true; r.addEventListener('submit',e=>e.preventDefault()); r.addEventListener('click',e=>{ const id=e.target.closest('button')&&e.target.closest('button').id;
     if(id==='disable'||id==='restore'){ HS.ask=id; homeRender(); } if(id==='no'||id==='yes'){ HS.ask=null; homeRender(); } }); }
   return r; }
@@ -967,29 +1058,35 @@ const play=()=>({s:'S5',buf:0});
 const STATES = [
   {id:'S1', name:'启动前', note:'进程刚启动，不到 1 秒。程序自己什么都不画；这里画的是系统偶尔会显示的启动窗口：纯色底 bg，正中一个图标。', pre:null, exit:'S2', gen:()=>({s:'S1',icon:true})},
   {id:'S2', name:'正在启动', note:'通常约 1 秒，没有网络时可达十几秒。开机时这一句一直留到第一帧出来，中途不换字。', pre:{s:'S1',icon:true}, exit:'S5', gen:()=>({s:'S2'})},
-  {id:'S3', name:'正在连接', note:'唤醒或从设置回来。先只有加载指示；等满 1.6 秒才出字，所以平时几乎看不到这一句。', pre:{s:'S5'}, exit:'S5', gen:t=>({s:'S3',wait:t})},
-  {id:'S4', name:'起播缓冲', note:'紧接 S3，到第一帧出来为止。', pre:{s:'S5'}, exit:'S5', gen:t=>({s:'S4',wait:t+1600})},
+  {id:'S3', name:'正在连接', note:'唤醒或从设置回来。屏幕是从黑的开始的，所以是纯色底。先只有加载动画；等满 1.6 秒才出字，所以平时几乎看不到这一句。', pre:{s:'S1',off:true}, exit:'S5', gen:t=>({s:'S3',wait:t})},
+  {id:'S4', name:'起播缓冲', note:'紧接 S3，到第一帧出来为止。', pre:{s:'S1',off:true}, exit:'S5', gen:t=>({s:'S4',wait:t+1600})},
   {id:'S5', name:'播放中', note:'画面上什么都不叠。', pre:{s:'S4',wait:3000}, exit:null, gen:()=>({s:'S5',buf:0})},
-  {id:'S6', name:'短卡顿', note:'画面停住。头 1.5 秒什么都不出现；之后先暗一点、出加载指示，还没有文字。', pre:{s:'S5'}, exit:'S5', gen:t=>({s:'S5',buf:Math.min(t,3900)})},
+  {id:'S6', name:'短卡顿', note:'画面停住。头 1.5 秒什么都不出现；之后先暗一点、出加载动画，还没有文字。', pre:{s:'S5'}, exit:'S5', gen:t=>({s:'S5',buf:Math.min(t,3900)})},
   {id:'S7', name:'长卡顿', note:'停住满 4 秒出字、再压暗一步。满 45 秒转入 S8。', pre:{s:'S5'}, exit:'S5', gen:t=>({s:'S5',buf:t})},
   ...Object.entries({network:[20,30],server:[10,20,30],busy:[61],stalled:[5,10,20,30],clock:[10],clockLong:[10],account:[62,120,300],tls:[30,60]}).map(([k,w],i)=>(
     {id:'S8·'+(i+1), kind:k, name:COPY.fail[k].title.replace('\n','，'), age:true, pre:{s:'S5'}, exit:'S5', gen:failGen(k,w),
-     note:(COPY.fail[k].person?'需要家人帮忙：安静的图形，不转圈；倒计时照常显示，但不配图形。':'会自己好：加载指示变成倒计时形态。')+'重试间隔：'+COPY.fail[k].waits+'。'})),
+     note:(COPY.fail[k].person?'需要家人帮忙：安静的图形，不转圈；倒计时照常显示，但不配图形。':'会自己好：加载动画变成倒计时形态。')+'重试间隔：'+COPY.fail[k].waits+'。'})),
   {id:'S9', name:'安全模式', note:'程序连续崩溃后。最保守的版本：只有一个小圆点缓慢地变亮变暗，文字不动、不变暗。', age:true, pre:{s:'S12'}, exit:'S2', gen:(t,age)=>({s:'S9',age})},
-  {id:'S10', name:'读不到设备密钥', note:'少见，可能一直停留。需要家人帮忙的画面，安静的图形。', age:true, pre:{s:'S2'}, exit:'S5', gen:(t,age)=>({s:'S10',age:age+t/1000})},
+  {id:'S10', name:'读不到设备密钥', note:'少见，可能一直停留几天。需要家人帮忙的画面，安静的图形。这个状态没有别的变化可以借机换位，所以每满 10 分钟调暗、换位一次。', age:true, pre:{s:'S2'}, exit:'S5', gen:(t,age)=>({s:'S10',age:age+t/1000})},
   {id:'S12', name:'崩溃重启', note:'不弹任何对话框，黑 1–2 秒后回到 S2。', pre:{s:'S5'}, exit:'S2', gen:()=>({s:'S12'})}
   /* —— Binding screen and menu —— */
   ,{id:'S11', name:'绑定画面', group:'绑定', note:'服务器不认识这台电视时自动出现，几分钟到几天。不透明，几乎静止：只有分隔线左端的小圆点在缓慢地变亮变暗。二维码是示意图，不可扫描。按一下确认键打开菜单。', pre:{s:'S2'}, exit:'S5', gen:()=>({s:'S11'})}
-  ,{id:'S11·成功', name:'绑定成功的过渡（循环重播）', group:'绑定', note:'电视在下一次查询时发现已绑定：绑定画面用 400 ms 淡出，下面已经是“加载指示 + 一句话”；至少停留 3 秒，第一帧到了之后照常让开。', pre:{s:'S2'},
-    gen:t=>{ const x=t%9500; return x<2600?{s:'S11'}:x<3400?{s:'S3'}:x<5600?{s:'S4'}:{s:'S5',buf:0}; }}
+  ,{id:'S11·成功', name:'绑定成功的过渡（循环重播）', group:'绑定', note:'电视在下一次查询时发现已绑定：绑定画面用 400 ms 淡出，下面已经是“加载动画 + 一句话”。这句话至少停留 3 秒：这里第一帧在 2 秒时就到了，声音已经在响，它仍然留满 3 秒才让开。', pre:{s:'S2'},
+    gen:t=>{ const x=t%9500; return x<2600?{s:'S11'}:x<3100?{s:'S3'}:x<4600?{s:'S4'}:{s:'S5',buf:0}; }}
+  ,{id:'S11·旧密码', name:'用旧密码播放时绑定成功（循环重播）', group:'绑定', note:'1.3.0 以前装好的电视还在用旧密码播放，家人这时做了绑定：约一分钟内电视得知，画面重新加载一次。旧画面压暗到 86%，出加载动画和同一句话，也至少停留 3 秒；新画面先到的话，在这句话下面照常播放。', pre:{s:'S5'},
+    gen:t=>{ const x=t%9000; return x<2500?{s:'S5',buf:0}:x<3000?{s:'S3',bound:true}:x<4200?{s:'S4',bound:true}:{s:'S5',buf:0}; }}
   ,...[['主菜单（盖在视频上）','main',{},'video'],['主菜单（盖在提示上）','main',{},'prompt'],['主菜单（盖在绑定画面上）','main',{},'bind'],
     ['绑定电视 · 正在读取','bind',{bind:'loading'}],['绑定电视 · 未绑定','bind',{bind:'unbound'}],['绑定电视 · 已绑定','bind',{bind:'bound'}],['绑定电视 · 使用旧密码播放','bind',{bind:'password'}],['绑定电视 · 读不到密钥','bind',{bind:'nokey'}],
     ['设为默认桌面 · 短状态','home',{home:'short'}],['设为默认桌面 · 手机操作进行中','home',{home:'working'}],['设为默认桌面 · 长状态','home',{home:'long'}],['设为默认桌面 · 带上一次结果','home',{home:'last'}],['设为默认桌面 · 没有家庭网络','home',{home:'nonet'}],
-    ['音轨 · 两条音轨','audio',{audio:'tracks'}],['音轨 · 还没开始播放','audio',{audio:'none'}],['诊断信息 · 平时','diag',{diag:'normal'}],['诊断信息 · 安全模式','diag',{diag:'safe'},'safe']
-   ].map(([name,page,st,over],i)=>({id:'M·'+(i+1), name, group:'维护菜单', menu:{page,st},
-     gen:over==='prompt'?failGen('network',[20,30]):over==='bind'?()=>({s:'S11'}):over==='safe'?()=>({s:'S9'}):play,
-     note:'维护菜单，给家人用。用右边的遥控器或键盘操作：上下移动焦点，确认进入，返回退回。菜单不透明，背后是'+(over==='prompt'?'带加载指示的提示':over==='bind'?'绑定画面（一大块白色的二维码）':over==='safe'?'安全模式的提示':'正在播放的视频')+'。'}))
-  ,{id:'M·18', name:'长按确认键的进度（循环重播）', group:'维护菜单', holdDemo:true, gen:play, note:'八个方向键输完之前屏幕上什么都没有。之后按住确认键的 3 秒里，屏幕中间出现一个小圆环慢慢走满；松手或走满立刻消失，走满则菜单打开。'}
+    ['音轨 · 两条音轨','audio',{audio:'tracks'}],['音轨 · 还没开始播放','audio',{audio:'none'}],['诊断信息 · 平时','diag',{diag:'normal'}],['诊断信息 · 安全模式','diag',{diag:'safe'},'safe'],
+    ['主菜单 · 还没有设为默认桌面','main',{main:'other'},'video','多了最后一项「退出直播桌面」：回到电视原来的桌面，播放停止。设为默认桌面以后没有这一项。八项放不下一屏，焦点移到最后一项时向下滚。'],
+    ['绑定电视 · 绑定成功','bind',{bind:'done'},'video','「绑定电视」页开着的时候，家人在手机上绑定成功：整页换成这一页，焦点在「继续播放」，一分钟不操作自动关闭。点「重播进场」可以看到它从「未绑定」换过来。'],
+    ['显示 · 焦点在「加载动画」一行','display',{},'video','两项设置各占一行：左右在一行里移动，上下在两行和「返回」之间切换，进入一行时焦点落在当前选中的那一项上。按确认键立即生效，右边的预览和菜单下面的提示同时改变。',0],
+    ['显示 · 焦点在「文本风格」一行','display',{},'prompt','这里菜单下面是「服务器暂时没有信号」的提示：选「长者」后关掉菜单，可以看到它已经换成「节目信号暂时断了」。',1]
+   ].map(([name,page,st,over,more,row],i)=>({id:'M·'+(i+1), name, group:'维护菜单', menu:{page,st,row},
+     gen:over==='prompt'?failGen(page==='display'?'server':'network',[20,30]):over==='bind'?()=>({s:'S11'}):over==='safe'?()=>({s:'S9'}):play,
+     note:'维护菜单，给家人用。用右边的遥控器或键盘操作：上下移动焦点，确认进入，返回退回。菜单不透明，背后是'+(over==='prompt'?'带加载动画的提示':over==='bind'?'绑定画面（一大块白色的二维码）':over==='safe'?'安全模式的提示':'正在播放的视频')+'。'+(more||'')}))
+  ,{id:'M·长按', name:'长按确认键的进度（循环重播）', group:'维护菜单', holdDemo:true, gen:play, note:'八个方向键输完之前屏幕上什么都没有。之后按住确认键的 3 秒里，屏幕中间出现一个小圆环慢慢走满；松手或走满立刻消失，走满则菜单打开。'}
   /* —— Phone pages —— */
   ,...BIND_STATES.map((b,i)=>({id:'P·'+(i+1), name:'绑定页 · '+b[0], group:'手机页面', phone:{page:'bind',i}, gen:play,
      note:'服务器的绑定页：家人扫电视上的二维码后打开。只有一小段脚本，把邀请码变成大写并加上横杠；每个状态都是服务器返回的一整页。左边浅色，右边深色，跟随手机的设置。'}))
@@ -1000,7 +1097,8 @@ const STATES = [
 
 /* Gallery registry: the entries in this order; each is an id from STATES */
 const GALLERY = ['S1','S2','S3','S4','S5','S6','S7','S8·1','S8·2','S8·3','S8·4','S8·5','S8·6','S8·7','S8·8','S9','S10','S12'
-  ,'S11','S11·成功',...Array.from({length:18},(_,i)=>'M·'+(i+1))
+  ,'S11','S11·成功','S11·旧密码'
+  ,'M·1','M·2','M·3','M·18','M·4','M·5','M·6','M·7','M·8','M·19','M·9','M·10','M·11','M·12','M·13','M·14','M·15','M·20','M·21','M·16','M·17','M·长按'
   ,...BIND_STATES.map((b,i)=>'P·'+(i+1)),'Q·1'
   /* ⚓ End of the GALLERY registry: append above this line */
 ];
@@ -1008,6 +1106,11 @@ const GALLERY = ['S1','S2','S3','S4','S5','S6','S7','S8·1','S8·2','S8·3','S8�
 /* ═════ 7. Story registry. Each step: [name, seconds, signal generator(t in ms)] ═════ */
 const stall=(from)=>t=>({s:'S5',buf:from+t});
 const waitFor=(w,age0,cut)=>t=>({s:'S8',kind:'network',n:Math.ceil(w-t/1000),age:age0+t/1000});
+/* The app after it was left and opened again: from the launch window, as after any start */
+const BOOT={t0:-1};
+const freePlay=()=>{ const x=BOOT.t0<0?1e9:CLK.t-BOOT.t0; return x<800?{s:'S1',icon:true}:x<2300?{s:'S2'}:x<3300?{s:'S3',wait:x-2300}:x<4800?{s:'S4',wait:x-2300}:play(); };
+function relaunch(){ if(RUN.mode==='screens') return pick(RUN.entry.id); if(RUN.mode!=='demo') return;
+  if(!RUN.story.free) return demoRestart(); BOOT.t0=CLK.t; MEM.ep=null; MEM.said=false; present({s:'S12'}); }
 const STORIES = [
   {id:'evening', name:'平常的一个晚上', steps:[
     ['开机：黑屏',.8,()=>({s:'S1'})],
@@ -1015,7 +1118,7 @@ const STORIES = [
     ['正在连接（画面不变）',1.5,t=>({s:'S3',wait:t})],
     ['起播缓冲（画面不变）',2.5,t=>({s:'S4',wait:t+1500})],
     ['播放',8,play],
-    ['短卡顿：1.5 秒后才有加载指示',2.5,stall(0)],
+    ['短卡顿：1.5 秒后才有加载动画',2.5,stall(0)],
     ['恢复（程序晚 0.4 秒才知道）',.4,t=>({s:'S5',buf:2500+t,live:true})],
     ['播放',6,play],
     ['长卡顿：先定住',4,stall(0)],
@@ -1043,14 +1146,30 @@ const STORIES = [
     ['服务器不认识这台电视：绑定画面',4,()=>({s:'S11'})],
     ['家人用手机扫码，打开绑定页',2.5,()=>({s:'S11'}),'phone:open'],
     ['手机上填核对码',3,()=>({s:'S11'}),'phone:code'],
-    ['手机上填邀请码',3.4,()=>({s:'S11'}),'phone:invite'],
+    ['手机上填邀请码：自动变成大写、加上横杠',3.4,()=>({s:'S11'}),'phone:invite'],
     ['点「绑定」',1,()=>({s:'S11'}),'phone:tap'],
     ['手机上绑定成功；电视等下一次查询（最长 10 秒）',4,()=>({s:'S11'}),'phone:ok'],
-    ['电视发现已绑定：连接',1,()=>({s:'S3'})],
-    ['起播缓冲',2.2,()=>({s:'S4'})],
+    ['电视发现已绑定：连接',.8,()=>({s:'S3'})],
+    ['起播缓冲',1.2,()=>({s:'S4'})],
+    ['第一帧已经到了；这句话留满 3 秒',1,play],
     ['播放',6,play,'phone:hide']
   ]}
-  ,{id:'menu', name:'打开维护菜单', free:true, steps:[['播放中：请用遥控器',1e7,play]]}
+  ,{id:'menu', name:'打开维护菜单', free:true, steps:[['播放中：请用遥控器',1e7,freePlay]]}
+  ,{id:'rebind', name:'旧电视改用绑定', steps:[
+    ['播放（这台电视还在用旧密码）',4,play,'phone:hide'],
+    ['家人输完暗号，按住确认键 3 秒',3.2,play,'menu:hold'],
+    ['维护菜单：选「绑定电视」',2,play,'menu:pick'],
+    ['「绑定电视」页：二维码和核对码都在这里',2.6,play],
+    ['家人用手机扫码，打开绑定页',2.5,play,'phone:open'],
+    ['手机上填核对码',3,play,'phone:code'],
+    ['手机上填邀请码：自动变成大写、加上横杠',3.4,play,'phone:invite'],
+    ['点「绑定」',1,play,'phone:tap'],
+    ['手机上绑定成功；这一页开着时，电视每 10 秒问一次服务器',3,play,'phone:ok'],
+    ['电视得知已绑定：画面在菜单下面重新加载一次',1.7,t=>({s:t<500?'S3':'S4',bound:true})],
+    ['整页换成「✓ 绑定成功」',3.6,play,'menu:done'],
+    ['按确认键「继续播放」；不按的话，一分钟后自动关闭',1,play,'menu:close'],
+    ['播放（已经改用绑定登录）',6,play,'phone:hide']
+  ]}
   /* ⚓ End of the STORIES registry: append above this line */
 ];
 
@@ -1058,19 +1177,26 @@ const STORIES = [
 const RUN={mode:'demo', story:STORIES[0], T:0, step:-1, done:false, entry:STATES[0], et:0, age:0, phase:'hold', pt:0};
 const UI={variant:RECOMMENDED, scene:'normal'};
 let FORCE=false;
-function present(sig){ VID.playing = sig.s==='S5' && (!sig.buf || sig.live); const v=derive(sig); if(FORCE){ v.force=true; FORCE=false; } apply(v); }
+function present(sig){ VID.playing = sig.s==='S5' && (!sig.buf || sig.live); if(FORCE) MEM.floor=0; const v=derive(sig); if(FORCE){ v.force=true; FORCE=false; } apply(v); }
+/* What the family does on the television in story four */
+function storyMenu(m){ const mine=()=>RUN.mode==='demo'&&RUN.story.id==='rebind';
+  if(m==='hold'){ MENU.close(true); MENU.st.bind='password'; HOLD.start(); }
+  else if(m==='pick'){ HOLD.stop(); MENU.st.bind='password'; if(!MENU.open) MENU.show('main',true); MENU.setFocus(2);
+    after(1300,()=>{ if(mine()&&MENU.open&&MENU.page==='main') MENU.act(MENU.items[2]); }); }
+  else if(m==='done'){ if(!MENU.open||MENU.page!=='bind'){ MENU.st.bind='password'; MENU.from=2; MENU.show('bind',true); } MENU.bound(); }
+  else if(m==='close') MENU.close(); }
 
 function demoSig(){ const st=RUN.story.steps; let t=RUN.T, i=0;
   while(i<st.length-1 && t>=st[i][1]*1000){ t-=st[i][1]*1000; i++; }
-  if(i!==RUN.step){ RUN.step=i; const tag=st[i][3]||''; if(tag==='quality') VID.switchQuality(true,1100); if(tag.startsWith('phone:')) PHONE.set(tag.slice(6));
+  if(i!==RUN.step){ RUN.step=i; const tag=st[i][3]||''; if(tag==='quality') VID.switchQuality(true,1100); if(tag.startsWith('phone:')) PHONE.set(tag.slice(6)); if(tag.startsWith('menu:')) storyMenu(tag.slice(5));
     document.querySelectorAll('#steps div').forEach((d,k)=>{ d.classList.toggle('on',k===i); if(k===i){ const box=$('#steps'); box.scrollTop=Math.max(0,d.offsetTop-box.clientHeight/2+12); } });
     $('#caption').innerHTML='<b>'+st[i][0]+'</b>'; }
   RUN.done = i===st.length-1 && t>=st[i][1]*1000;
   return st[i][2](Math.min(t,st[i][1]*1000));
 }
 const demoLen=()=>RUN.story.steps.reduce((a,s)=>a+s[1]*1000,0);
-function demoRestart(){ PHONE.set('hide'); MENU.close(true); Object.assign(MENU.st,MENU_DEFAULTS); MENU.track=0; HOLD.stop(); REMOTE.seq=0; REMOTE.armUntil=-1;
-  RUN.T=0; RUN.step=-1; RUN.done=false; MEM.ep=null; MEM.said=false; VID.soft(false); tween($('#cover'),'opacity',0,'cut'); present({s:'S12'}); $('#play').textContent='暂停'; setPaused(false); }
+function demoRestart(){ PHONE.set('hide'); MENU.close(true); SYS.hide(true); Object.assign(MENU.st,MENU_DEFAULTS); MENU.track=0; HOLD.stop(); REMOTE.seq=0; REMOTE.armUntil=-1; BOOT.t0=-1;
+  RUN.T=0; RUN.step=-1; RUN.done=false; MEM.ep=null; MEM.said=false; MEM.boundAt=null; VID.soft(false); tween($('#cover'),'opacity',0,'cut'); present({s:'S12'}); $('#play').textContent='暂停'; setPaused(false); }
 function demoNext(){ const st=RUN.story.steps; let acc=0; for(let i=0;i<=RUN.step&&i<st.length;i++) acc+=st[i][1]*1000; RUN.T=Math.min(acc,demoLen()); }
 
 function gallerySig(){ const e=RUN.entry;
@@ -1081,19 +1207,22 @@ function gallerySig(){ const e=RUN.entry;
 function pick(id,how){ const e=STATES.find(s=>s.id===id)||STATES[0]; RUN.entry=e; RUN.pt=0; MEM.said=false;
   if(how==='in'){ RUN.phase='pre'; MEM.ep=null; present(e.pre||{s:'S12'}); }
   else if(how==='out') RUN.phase='exit';
-  else { RUN.phase='hold'; MEM.ep=null; RUN.et = e.id==='S7'?4200 : e.id==='S6'?1600 : 0; }
+  else { RUN.phase='hold'; MEM.ep=null; MEM.floor=0; MEM.boundAt=null; RUN.et = e.id==='S7'?4200 : e.id==='S6'?1600 : 0; }
   document.querySelectorAll('#list button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===e.id));
-  MENU.close(true); HOLD.stop(); showPhones(e);
+  MENU.close(true); SYS.hide(true); HOLD.stop(); showPhones(e);
   Object.assign(MENU.st,MENU_DEFAULTS); MENU.track=0;
-  if(e.menu){ Object.assign(MENU.st,e.menu.st); MENU.from=0; if(how) after(how==='out'?1700:500,()=>{ if(RUN.entry===e&&RUN.mode==='screens') MENU.show(e.menu.page); });
-    else MENU.show(e.menu.page,true); if(how==='out'){ MENU.show(e.menu.page,true); after(300,()=>MENU.close()); } RUN.phase='hold'; }
+  if(e.menu){ Object.assign(MENU.st,e.menu.st); MENU.from=Math.max(0,COPY.menu.order.indexOf(e.menu.page)); const mine=()=>RUN.entry===e&&RUN.mode==='screens';   /* Back leads to the button of the main menu that opens this page */
+    const open=quiet=>{ MENU.show(e.menu.page,quiet); if(e.menu.row!=null){ const r=MENU.rows[e.menu.row]; MENU.setFocus(r.find(i=>MENU.items[i].sel)??r[0]); } };
+    if(how==='in'&&e.menu.st.bind==='done'){ MENU.st.bind='unbound'; after(2400,()=>{ if(mine()) MENU.bound(); }); }   /* The page as it turns from "not bound" into the success */
+    if(how) after(how==='out'?1700:500,()=>{ if(mine()) open(); }); else open(true);
+    if(how==='out'){ open(true); after(300,()=>MENU.close()); } RUN.phase='hold'; }
   if(e.holdDemo){ const again=()=>{ if(RUN.entry!==e||RUN.mode!=='screens') return; MENU.close(); after(900,()=>{ if(RUN.entry===e&&RUN.mode==='screens'&&!MENU.open) HOLD.start(); }); after(6600,again); }; again(); RUN.phase='hold'; }
   $('#stage').classList.toggle('wantkbd',!!e.menu||e.id==='S10'||e.id==='S11');
   $('#ageBox').hidden=!e.age; $('#reOut').hidden=!e.exit&&!e.menu;
   $('#caption').innerHTML='<b>'+e.id.split('·')[0]+' '+e.name+'</b>　'+e.note; save(); }
 
 function guide(){ const armed=CLK.t<REMOTE.armUntil, k=[REMOTE.seq,armed,HOLD.t0!==null,MENU.open].join(); if(k===guide.k) return; guide.k=k;
-  $('#guide').innerHTML = MENU.open ? '<b>菜单已打开。</b><span>上下移动焦点，确认进入，返回退回上一层；选「继续播放」关闭。60 秒不操作会自动关闭。</span>'
+  $('#guide').innerHTML = MENU.open ? '<b>菜单已打开。</b><span>上下移动焦点，确认进入，返回退回上一层；选「继续播放」关闭。「显示」页里左右在一行选项中移动。60 秒不操作会自动关闭。</span>'
     : HOLD.t0!==null ? '<b>按住不放，3 秒。</b><span>松手就消失，什么都不发生。</span>'
     : armed ? '<b>暗号对了。</b><span>5 秒内按住「确认」3 秒：屏幕中间会出现一个小圆环。</span>'
     : '<b>8 秒内依次按：上 上 下 下 左 右 左 右</b><span class="seq">'+SEQ.map((x,i)=>i<REMOTE.seq?'●':'○').join('')+'</span><span>输完之前，电视上什么都不会出现。也可以点下面的按钮直接打开。</span>'; }
@@ -1125,74 +1254,116 @@ const HOLD={t0:null,el:null,arc:null,
   tick(){ if(this.t0===null) return; const x=(CLK.t-this.t0)/M['hold.fill'].dur; if(!OFF) trim(this.arc,0,Math.min(1,x));
     if(x>=1){ this.stop(); MENU.show('main'); } } };
 
-VARIANTS.mini={name:'小加载指示', svg:'mini', loopId:'loop.mini', still:{rot:0,len:1},
+VARIANTS.mini={name:'小加载动画', svg:'mini', loopId:'loop.mini', still:{rot:0,len:1},
   loop:u=>({rot:Math.floor(u)*360+sample(M['loop.mini'].kf.rot,u), len:.25}), count:()=>({rot:0,len:.25}), phaseOf:p=>p.rot/360,
   render(e,p){ const still=p.len>.6; e['mini-turn'].setAttribute('transform',`rotate(${(p.rot%360).toFixed(2)} 12 12)`); e['mini-arc'].style.opacity=still?0:1; e['mini-track'].setAttribute('stroke-opacity',still?1:.34); }};
-const randomVariant=()=>{ const o=VARIANT_IDS.filter(v=>VARIANTS[v]!==LOADER.v); return o[Math.floor(Math.random()*o.length)]; };
 
-/* ═════ 12. Maintenance menu. Page registry: each page gives its title, the QR code of the left column, the content of the right column, and a column of buttons ═════ */
+/* ═════ 12. Maintenance menu. Page registry: each page gives its title, the QR code of the left column, the content of the right column,
+   and what the focus can reach: rows of option tiles (groups), then single buttons, each a row of its own ═════ */
 const mm=()=>TXT.menu, back=()=>({t:mm().back, go:'main'});
+const tileIcon=id=>'t'+id[0].toUpperCase()+id.slice(1);
 const MENU_PAGES = {
-  main:{title:()=>mm().title, buttons:()=>mm().items.map((t,i)=>({t, go:[null,'sys','bind','home','audio','diag'][i], close:i===0}))},
-  bind:{title:()=>mm().items[2], idle:600, qr:st=>st==='loading'||st==='nokey'?'hole':7,
+  main:{title:()=>mm().title, dense:true,
+    buttons:st=>mm().order.filter(k=>k!=='leave'||st==='other').map(k=>({t:mm().items[k], go:k==='resume'?null:k, close:k==='resume'}))},
+  bind:{title:()=>mm().items.bind, idle:st=>st==='done'?60:600, qr:st=>st==='done'?null:st==='loading'||st==='nokey'?'hole':7,
     text:st=>st==='loading'?`<div class="status"><span class="mini" data-fig="mini"></span><span>${mm().loading}</span></div>`:
+      st==='done'?`<div class="mhead">${esc(mm().bindDone)}</div>${esc(mm().bindDoneHelp)}`:
       esc(st==='nokey'?mm().bindNoKey(mm().server):mm().bindDetails(mm().server,mm().bindStates[st],TXT.S11code)),
-    buttons:()=>[back()]},
-  home:{title:()=>mm().items[3], idle:900, qr:st=>st==='nonet'?null:11,
+    buttons:st=>st==='done'?[{t:mm().items.resume,close:true},back()]:[back()]},
+  home:{title:()=>mm().items.home, idle:()=>900, qr:st=>st==='nonet'?null:11,
     text:st=>st==='nonet'?esc(mm().homeNoNet):(st==='last'?`<div class="last">${esc(mm().homeStatus.failed)}</div>`:'')+esc(mm().homeScan)+
       `<div class="url">${mm().homeUrl}</div><div class="status">${st==='working'?'<span class="mini" data-fig="mini"></span>':''}<span>${esc(mm().homeStatus[st==='last'?'short':st])}</span></div>`,
-    buttons:st=>st==='nonet'?[{t:mm().items[1],go:'sys'},back()]:[{t:mm().homeDev,go:'sys'},{t:mm().homeAbout,go:'sys'},back()]},
-  audio:{title:()=>mm().items[4], text:st=>st==='none'?esc(mm().audioNone):'',
+    buttons:st=>st==='nonet'?[{t:mm().items.sys,go:'sys'},back()]:[{t:mm().homeDev,go:'sys'},{t:mm().homeAbout,go:'sys'},back()]},
+  audio:{title:()=>mm().items.audio, text:st=>st==='none'?esc(mm().audioNone):'',
     buttons:st=>st==='none'?[back()]:[mm().audioDefault,mm().audioTrack(1),mm().audioTrack(2)].map((t,i)=>({t:i===MENU.track?mm().audioSel(t):t, sel:i===MENU.track, pick:i})).concat(back())},
-  diag:{title:()=>mm().items[5], text:st=>esc((st==='safe'?mm().diagSafe:mm().diag).join('\n')), buttons:()=>[back()]}
+  /* Two settings, each a row of options; what is chosen shows at once in the preview on the right and in the prompt below the menu */
+  display:{title:()=>mm().items.display, wide:true,
+    groups:()=>{ const d=mm().display; return [
+      {id:'loader', label:d.loader, options:[...VARIANT_IDS,'random'].map(id=>({id, t:d.loaders[id], icon:tileIcon(id), sel:id===(UI.random?'random':UI.variant)}))},
+      {id:'copy', label:d.copy, options:['default','elder'].map(id=>({id, t:d.copies[id], icon:tileIcon(id), sel:id===(UI.copy||'default')}))}]; },
+    text:()=>`<div class="mprev"><div class="mprevcap">${esc(mm().display.preview)}</div><div class="mprevbody"><div class="mprevfig" data-fig="preview"></div><div class="mprevtxt"></div></div></div>`,
+    buttons:()=>[back()]},
+  diag:{title:()=>mm().items.diag, text:st=>esc((st==='safe'?mm().diagSafe:mm().diag).join('\n')), buttons:()=>[back()]}
   /* ⚓ End of the MENU_PAGES registry: append above this line */
 };
-const MENU_DEFAULTS={bind:'unbound',home:'short',audio:'tracks',diag:'normal'};
-const MENU={open:false,page:'main',focus:0,from:0,track:0,scroll:0,armed:-1,idle:null,st:{bind:'unbound',home:'short',audio:'tracks',diag:'normal'},btns:[],minis:[],
+/* main: home if this app is the home screen of the television, other if another app still is */
+const MENU_DEFAULTS={main:'home',bind:'unbound',home:'short',audio:'tracks',diag:'normal'};
+const MENU={open:false,page:'main',focus:0,from:0,track:0,scroll:0,armed:-1,idle:null,st:{...MENU_DEFAULTS},items:[],rows:[],minis:[],prev:null,rand:null,
   el:$('#menu'),pg:$('#menuPage'),
+  get btns(){ return this.items; },
   show(page,quiet){ const first=!this.open; this.open=true; this.page=page; this.armed=-1;
     if(first){ this.el.style.visibility='visible'; tween(this.el,'opacity',1,quiet?'cut':'menu.open'); }
-    this.render(page==='main'?this.from:null); if(!first&&!quiet){ this.pg.style.opacity=.3; tween(this.pg,'opacity',1,'menu.page'); } this.touch();
+    this.render(page==='main'?this.from:null); if(!first&&!quiet) this.turn(); this.touch();
     if(page==='bind'&&this.st.bind==='loading'&&!quiet) after(900,()=>{ if(this.open&&this.page==='bind'&&this.st.bind==='loading'){ this.st.bind=this.bindNext||'unbound'; this.render(this.focus); } }); },
-  close(quiet){ if(!this.open) return; this.open=false; this.from=0; SYS.hide(); tween(this.el,'opacity',0,quiet?'cut':'menu.close',0,()=>{ if(!this.open) this.el.style.visibility='hidden'; }); this.killMinis(); },
-  killMinis(){ this.minis.forEach(l=>CLK.loaders.delete(l)); this.minis=[]; },
-  render(focus){ const P=MENU_PAGES[this.page], st=this.st[this.page], qr=P.qr?P.qr(st):null; this.btns=P.buttons(st);
-    this.focus = focus!=null ? Math.min(focus,this.btns.length-1) : Math.max(0,this.btns.findIndex(b=>b.sel));
+  turn(){ this.pg.style.opacity=.3; tween(this.pg,'opacity',1,'menu.page'); },
+  /* A phone has bound this television while the page for it was open: the whole page says so, and closes by itself like most pages */
+  bound(){ if(!this.open||this.page!=='bind'||this.st.bind==='done') return; this.st.bind='done'; this.render(null); this.turn(); this.touch(); },
+  close(quiet){ if(!this.open) return; this.open=false; this.from=0; SYS.hide(true); tween(this.el,'opacity',0,quiet?'cut':'menu.close',0,()=>{ if(!this.open) this.el.style.visibility='hidden'; }); this.killMinis(); },
+  killMinis(){ this.minis.forEach(l=>CLK.loaders.delete(l)); this.minis=[]; this.prev=null; },
+  render(focus){ const P=MENU_PAGES[this.page], st=this.st[this.page], qr=P.qr?P.qr(st):null, groups=P.groups?P.groups(st):[]; this.items=[]; this.rows=[];
+    groups.forEach(g=>this.rows.push(g.options.map(o=>this.items.push({...o,tile:true,group:g.id,row:this.rows.length})-1)));
+    P.buttons(st).forEach(b=>this.rows.push([this.items.push({...b,row:this.rows.length})-1]));
+    this.focus = focus!=null ? Math.min(focus,this.items.length-1) : Math.max(0,this.items.findIndex(b=>b.sel));
     this.killMinis();
+    const cell=(b,i)=>`<div class="mbtn${b.tile?' mtile':''}${b.sel?' s':''}${i===this.focus?' f':''}" data-i="${i}">`+
+      (b.tile?`<span class="tchk">${rawFig('tCheck')}</span><span class="tico">${rawFig(b.icon)}</span><span class="tlab">${esc(b.t)}</span>`:esc(b.t))+'</div>';
+    let n=0; this.pg.className=(P.wide?'wide':'')+(P.dense?' dense':'');
     this.pg.innerHTML=`<div class="mcol"><div class="mtitle">${esc(P.title())}</div>${qr==null?'':typeof qr==='number'?qrTag(qr):'<div class="qrHole"></div>'}
-      <div class="mbtns">${this.btns.map((b,i)=>`<div class="mbtn${b.sel?' s':''}${i===this.focus?' f':''}" data-i="${i}">${esc(b.t)}</div>`).join('')}</div></div><div class="mtext">${P.text?P.text(st):''}</div>`;
+      ${groups.map(g=>`<div class="mgroup"><div class="mlabel">${esc(g.label)}</div><div class="mrow">${g.options.map(()=>cell(this.items[n],n++)).join('')}</div></div>`).join('')}
+      <div class="mbtns">${this.items.slice(n).map((b,j)=>cell(b,n+j)).join('')}</div></div><div class="mtext">${P.text?P.text(st):''}</div>`;
     this.pg.querySelectorAll('[data-qr]').forEach(c=>drawQr(c,+c.dataset.qr));
     this.pg.querySelectorAll('[data-fig=mini]').forEach(h=>{ const l=new Loader(h,'mini'); l.setMode('loop'); this.minis.push(l); });
+    const pv=this.pg.querySelector('[data-fig=preview]');
+    if(pv){ if(!this.rand) this.rand=otherVariant(null); this.prev=new Loader(pv,UI.random?this.rand:UI.variant); this.prev.setMode('loop'); this.minis.push(this.prev); this.showPreview();
+      const g=this.pg.querySelectorAll('.mgroup'), last=g[g.length-1]; this.pg.querySelector('.mprev').style.height=(last.offsetTop+last.offsetHeight-g[0].offsetTop)+'px'; }   /* As high as the two groups together */
+    const u=this.pg.querySelector('.url');                                            /* The address stays on one line, so that it can be typed from the screen; large text has to give way */
+    if(u) for(let k=0;k<8&&u.scrollWidth>u.clientWidth;k++) u.style.fontSize=(parseFloat(getComputedStyle(u).fontSize)*u.clientWidth/u.scrollWidth-.05)+'px';
     this.scroll=0; this.pg.style.transform='translateY(0px)'; this.reveal(true); },
+  /* A choice on the page for the display: the marks move and the preview changes at once; nothing is built anew */
+  refresh(all){ if(!this.open) return; const P=MENU_PAGES[this.page]; if(!P.groups){ if(all) this.render(this.focus); return; }
+    const o=P.groups(this.st[this.page]).flatMap(g=>g.options);
+    this.pg.querySelectorAll('.mtile').forEach((el,i)=>{ this.items[i].sel=o[i].sel; el.classList.toggle('s',!!o[i].sel); }); this.showPreview(); },
+  showPreview(){ if(!this.prev) return; const want=UI.random?this.rand:UI.variant; if(VARIANTS[want]!==this.prev.v) this.prev.setVariant(want);
+    this.pg.querySelector('.mprevtxt').textContent=TXT.fail.server.title; },
   setFocus(i){ this.focus=i; this.pg.querySelectorAll('.mbtn').forEach((b,k)=>{ b.classList.toggle('f',k===i); b.classList.remove('p'); }); this.reveal(); },
   reveal(now){ const b=this.pg.querySelector('.mbtn.f'); if(!b) return; const pad=TOKENS.menu.padY, top=b.offsetTop, bot=top+b.offsetHeight; let y=this.scroll;
-    if(bot-y>540-pad) y=bot-(540-pad); if(top-y<pad) y=top-pad; this.scrollTo(y,now); },
+    if(bot-y>540-pad) y=bot-(540-pad); if(top-y<pad) y=top-pad;
+    if(this.items[this.focus].row===0) y=0;                                           /* The title belongs to the first row */
+    this.scrollTo(y,now); },
   scrollTo(y,now){ y=Math.max(0,Math.min(y,Math.max(0,this.pg.offsetHeight-540))); if(y===this.scroll) return false; this.scroll=y; tween(this.pg,'transform',`translateY(${-y}px)`,now?'cut':'menu.scroll'); return true; },
-  touch(){ if(this.idle) this.idle.fn=()=>{}; this.idle=after((MENU_PAGES[this.page].idle||60)*1000,()=>this.close()); },
+  touch(){ const P=MENU_PAGES[this.page]; if(this.idle) this.idle.fn=()=>{}; this.idle=after((P.idle?P.idle(this.st[this.page]):60)*1000,()=>this.close()); },
   key(k,down){ this.touch();
     if(SYS.open){ if(down&&k==='back') SYS.hide(); if(down&&k==='home'){ this.close(); } return; }
-    const n=this.btns.length, b=this.pg.querySelectorAll('.mbtn')[this.focus];
-    if(k==='ok'){ if(down){ this.armed=this.focus; b&&b.classList.add('p'); } else { b&&b.classList.remove('p'); if(this.armed===this.focus) this.act(this.btns[this.focus]); this.armed=-1; } return; }
-    if(!down) return; this.armed=-1;
-    if(k==='up'){ if(this.focus>0) this.setFocus(this.focus-1); else this.scrollTo(this.scroll-TOKENS.menu.scrollStep); }
-    else if(k==='down'){ if(this.focus<n-1) this.setFocus(this.focus+1); else this.scrollTo(this.scroll+TOKENS.menu.scrollStep); }
+    const it=this.items[this.focus], b=this.pg.querySelectorAll('.mbtn')[this.focus];
+    if(k==='ok'){ if(down){ this.armed=this.focus; b&&b.classList.add('p'); } else { b&&b.classList.remove('p'); if(this.armed===this.focus) this.act(it); this.armed=-1; } return; }
+    if(!down||!it) return; this.armed=-1;
+    if(k==='up'||k==='down'){ const d=k==='up'?-1:1, row=this.rows[it.row+d];         /* Into a row of options: onto the one that is chosen */
+      if(row) this.setFocus(row.find(i=>this.items[i].sel)??row[0]); else this.scrollTo(this.scroll+d*TOKENS.menu.scrollStep); }
+    else if(k==='left'||k==='right'){ const row=this.rows[it.row], i=row[row.indexOf(this.focus)+(k==='left'?-1:1)]; if(i!=null) this.setFocus(i); }   /* Within a row; nothing happens at its ends */
     else if(k==='back'){ if(this.page==='main') this.close(); else this.show('main'); }
     else if(k==='home') this.close(); },
   act(b){ if(!b) return; if(b.close) return this.close();
+    if(b.tile){ if(b.group==='copy') return setCopy(b.id);
+      if(b.id==='random') this.rand=otherVariant(this.prev&&this.prev.v);              /* Chosen once more: another one, as a new wait would bring */
+      return setVariant(b.id); }
     if(b.pick!=null){ this.track=b.pick; return this.render(b.pick); }
-    if(b.go==='sys') return SYS.show();
+    if(b.go==='sys') return SYS.show('sys');
+    if(b.go==='leave'){ this.close(); return SYS.show('leave'); }
     if(b.go==='main') return this.show('main');
     if(b.go){ this.from=this.focus; if(b.go==='bind'){ this.bindNext=this.st.bind==='loading'?'unbound':this.st.bind; this.st.bind='loading'; } this.show(b.go); } } };
-/* The system settings app is not part of this design; only a placeholder is drawn */
-const SYS={open:false,el:$('#sys'),
-  show(){ this.open=true; this.el.textContent='这里是系统的设置 app（不属于本设计）\n按返回键回来：菜单还开着\n按 Home 键回来：菜单已经关闭，回到播放'; this.el.style.visibility='visible'; },
-  hide(){ this.open=false; this.el.style.visibility='hidden'; } };
+/* The system settings and the television's own home screen are not part of this design; only placeholders are drawn */
+const SYS={open:false,kind:'sys',el:$('#sys'),
+  text:{sys:'这里是系统的设置 app（不属于本设计）\n按返回键回来：菜单还开着\n按 Home 键回来：菜单已经关闭，回到播放',
+    leave:'这里是电视原来的桌面（不属于本设计）\n直播桌面已经退出，播放也停了\n按任意键或点一下：再次打开直播桌面'},
+  show(kind){ this.open=true; this.kind=kind; this.el.textContent=this.text[kind]; this.el.style.visibility='visible'; },
+  hide(quiet){ if(!this.open) return; this.open=false; this.el.style.visibility='hidden'; if(this.kind==='leave'&&!quiet) relaunch(); } };
 
 /* ═════ 13. Remote: the secret sequence of arrow keys and the long press. Timed by key down and key up only ═════ */
 const SEQ=['up','up','down','down','left','right','left','right'];
 const REMOTE={seq:0,t0:0,armUntil:-1,
   key(k,down){ if(RUN.mode==='spec') return;
     if(MENU.open) return MENU.key(k,down);
+    if(SYS.open){ if(down) SYS.hide(); return; }
     if(k==='ok'){ if(!down) return HOLD.stop();
       if(CUR.sk==='S10'||CUR.sk==='S11') return MENU.show('main');           /* One press opens the menu on these two screens */
       if(CLK.t<this.armUntil){ this.armUntil=-1; HOLD.start(); } return; }
@@ -1204,11 +1375,11 @@ const REMOTE={seq:0,t0:0,armUntil:-1,
 /* The family's phone in story two: the real binding page in light colors, scaled down */
 const PHONE={el:$('#phone'),timers:[],
   clear(){ this.timers.forEach(o=>o.fn=()=>{}); this.timers=[]; },
-  type(el,text){ el.value=''; [...text].forEach((c,i)=>this.timers.push(after(230*(i+1),()=>{ el.value+=c; }))); },
+  type(el,text){ el.value=''; [...text].forEach((c,i)=>this.timers.push(after(230*(i+1),()=>{ el.value+=c; el.dispatchEvent(new Event('input')); }))); },   /* As a person types: the page's own script tidies the invitation code */
   set(stage){ this.clear(); const on=stage!=='hide'; if(this.el.hidden===on){ this.el.hidden=!on; fit(); } if(!on) return;
     const lv=['open','code','invite','tap','ok'].indexOf(stage), r=mountPage($('#phS'),bindPage(lv>=4?7:0),false); if(lv>=4) return;
     const c=r.getElementById('check'), v=r.getElementById('code'), code=TXT.S11code, inv='ABCD-2345-EFGH';
-    c.value=lv>1?code:''; v.value=lv>2?inv:''; if(lv===1) this.type(c,code); if(lv===2) this.type(v,inv); if(lv===3) r.querySelector('button').focus({preventScroll:true}); } };
+    c.value=lv>1?code:''; v.value=lv>2?inv:''; if(lv===1) this.type(c,code); if(lv===2) this.type(v,'abcd2345efgh'); if(lv===3) r.querySelector('button').focus({preventScroll:true}); } };
 /* ═════ 9. Spec: rendered entirely from the data above ═════ */
 const hx=(h,i)=>parseInt(h.substr(i,2),16);
 const lum=h=>{ const c=[1,3,5].map(i=>hx(h,i)/255).map(v=>v<=.03928?v/12.92:((v+.055)/1.055)**2.4); return .2126*c[0]+.7152*c[1]+.0722*c[2]; };
@@ -1224,7 +1395,7 @@ const L0=TOKENS.layout, T0=TOKENS.time;
 
 const SPEC = [
   {id:'idea', title:'意象', html:()=>`<p class="lead">${IDEA[0]}<br>${IDEA[1]}</p>
-    <ul><li>标记：一轮月亮，下面一条潮线。</li><li>加载指示：月亮沿轨道走（月行）、潮线一笔画出又收回（潮线）、月亮慢慢圆了又缺（盈亏）。三选一，推荐「${VARIANTS[RECOMMENDED].name}」。</li>
+    <ul><li>标记：一轮月亮，下面一条潮线。</li><li>加载动画：月亮沿轨道走（月行）、潮线一笔画出又收回（潮线）、月亮慢慢圆了又缺（盈亏）。三种都做，在维护菜单的「显示」里选一个，或者每次等待随机换一个；默认「${VARIANTS[RECOMMENDED].name}」。</li>
     <li>倒计时：同一个图形歇下来的样子。归零时它不消失，而是重新走起来：归零只是“又要试一次”。</li>
     <li>需要家人帮忙：月亮落在海平线上，不动。</li><li>第一帧一到，夜色退开，画面上什么都不留。</li></ul>`},
   {id:'color', title:'颜色', html:()=>{ const worst=over('#141413',.86,'#FFFFFF');
@@ -1238,7 +1409,7 @@ const SPEC = [
     tbl(['样式','字号','行高','字距','对齐','最多行数','最大宽度','颜色','用途'],TOKENS.type.map(t=>[`<code>${t.id}</code>`,t.sp+' sp',t.lh+' 倍（'+(t.sp*t.lh).toFixed(1)+' sp）',t.ls,t.align,t.lines,t.maxw+' dp',`<code>${t.color}</code>`,t.use]))},
   {id:'place', title:'关键位置', html:()=>`<p>画面 960×540 dp，安全区左右 ${L0.safeX} dp、上下 ${L0.safeY} dp。图形在中间，标题在它上方、向上生长，说明在它下方、向下生长：文字出现、消失、折行都推不动图形。</p>`+
     tbl(['元素','位置（dp）','说明'],[
-      ['图形（加载指示、安静图形、小圆点）',`圆心 (${L0.figX}, ${L0.figY})，画布 ${L0.figBox}×${L0.figBox}`,'固定不动。比屏幕正中低 30 dp，为两行标题让出位置'],
+      ['图形（加载动画、安静图形、小圆点）',`圆心 (${L0.figX}, ${L0.figY})，画布 ${L0.figBox}×${L0.figBox}`,'固定不动。比屏幕正中低 30 dp，为两行标题让出位置'],
       ['标题',`下边缘 y = ${L0.titleBottom}，水平居中，宽 ≤ 864`,'离图形画布 '+L0.gap+' dp'],
       ['说明第 1 行、第 2 行',`上边缘 y = ${L0.detailTop}，每行高 1.45 倍字号`,'第 1 行空着时仍占一行的高度，第 2 行不上移'],
       ['启动图标 / S2 首帧的标记','圆心 (480, 270)，96×96','由系统画在正中；见“启动窗口”'],
@@ -1249,17 +1420,19 @@ const SPEC = [
     <h3>例外</h3><ul>
     <li>第一帧出来（或卡顿恢复）：四样东西同时用 400 ms 淡出，不等别的动画。</li>
     <li>开机只说一句话：S2 的画面一直留到第一帧出来，经过 S3、S4 时不换字、不动。</li>
-    <li>故障期间标题不换：进入 S8 后，每一轮重试经过 S3、S4 时标题保持故障标题；只有「N 秒后自动重试」那一行淡出让位（行高保留），加载指示从倒计时形态转回循环。失败后这一行带着新的秒数淡入。</li>
+    <li>故障期间标题不换：进入 S8 后，每一轮重试经过 S3、S4 时标题保持故障标题；只有「N 秒后自动重试」那一行淡出让位（行高保留），加载动画从倒计时形态转回循环。失败后这一行带着新的秒数淡入。</li>
     <li>需要家人帮忙的四个画面（三种「请联系家人」和 S10）：安静图形，不转圈；重试经过 S3、S4 时画面不变，只有倒计时那一行让位。</li>
-    <li>唤醒（S3 → S4）：加载指示和遮罩立即淡入，文字等满 ${T0.waitText/1000} 秒才出现，出现时取当时状态的那一句。</li>
-    <li>卡顿（S6 → S7）：停住 ${T0.loaderDelay/1000} 秒内什么都不出现；之后遮罩到 62%、出加载指示；满 ${T0.stallText/1000} 秒遮罩到 86%、出字。</li>
+    <li>唤醒、从设置回来（S3 → S4）：屏幕是从黑的开始的，底色保持纯色；加载动画立即淡入，文字等满 ${T0.waitText/1000} 秒才出现，出现时取当时状态的那一句。</li>
+    <li>遮罩在一次等待里只加深、不变浅，直到画面回来。所以卡顿之后的故障不会比卡顿时更亮，绑定画面之后的那一句也留在纯色底上。</li>
+    <li>卡顿（S6 → S7）：停住 ${T0.loaderDelay/1000} 秒内什么都不出现；之后遮罩到 62%、出加载动画；满 ${T0.stallText/1000} 秒遮罩到 86%、出字。卡顿当中播放器重新开始取流（状态变成 S3、S4）仍算同一次等待，画面不变。</li>
+    <li>绑定成功的一句（默认版「${COPY.bound}」）：从得知已绑定起至少停留 ${T0.boundText/1000} 秒。这是唯一一句会留到第一帧之后的话——网络快的时候不这样就来不及看；视频和声音不等它。</li>
     <li>S1、S12：直接切换，没有过渡。S9：没有循环的图形，只有小圆点。</li>
     <li>倒计时的数字每秒只换字，不淡入淡出。</li></ul>`},
   {id:'motion', title:'动效表', html:()=>tbl(['id','名称','触发','元素','属性与起止值','时长','延迟','缓动','循环','实现手段','动画关闭时'],
       MOTION.map(m=>[`<code>${m.id}</code>`,m.name,m.when,m.el,m.props+(m.kf?'<br>'+kfText(m.kf):''),m.dur+' ms',m.delay+' ms',easeText(m.ease),m.loop?'是，无限':'否',m.how,m.off]))+
     `<h3>缓动</h3>`+tbl(['名称','曲线','用在'],[['enter',easeText('enter'),'出现'],['exit',easeText('exit'),'提示层还在时的消失'],['reveal',easeText('reveal'),'提示层离场：一开始就让开'],['move',easeText('move'),'遮罩换档、图形换形态、落位'],['breath',easeText('breath'),'呼吸'],['linear','线性','转圈、画线、每秒补间']])+
     `<h3>被打断时</h3><p>任何过渡都可能被下一次状态变化打断。统一做法：读出该属性此刻的值，取消旧动画，从这个值出发朝新目标走，时长和缓动用新过渡自己的；不排队，不先播完。“换一句话”在淡出途中被打断时，以最后一次的内容为准，只换一次字。</p>
-    <h3>循环与相位</h3><p>从画面卡住或失败开始，到恢复播放为止，算同一次等待：加载指示只创建一次，循环的相位一直连续。S2 ⇄ S3 ⇄ S4 ⇄ S7 之间切换，循环不重启；转入倒计时再转回循环，也是从当前的样子接着走。循环在 layer.out 结束时停止并回到静止形态；图形换成安静图形或小圆点时，在淡出结束后停止。进入播放后没有任何还在运行的动画。</p>
+    <h3>循环与相位</h3><p>从画面卡住或失败开始，到恢复播放为止，算同一次等待：加载动画只创建一次，循环的相位一直连续。S2 ⇄ S3 ⇄ S4 ⇄ S7 之间切换，循环不重启；转入倒计时再转回循环，也是从当前的样子接着走。循环在 layer.out 结束时停止并回到静止形态；图形换成安静图形或小圆点时，在淡出结束后停止。进入播放后没有任何还在运行的动画。</p>
     <h3>倒计时图形的算法</h3><ul>
     <li>输入：每秒一次的整数剩余秒数 N。进度 f = 剩余 / 总时长，范围 0–1；图形由 f 决定（见“图形”一节的公式）。</li>
     <li>总时长：一轮里第一次看到的 N。N 比上一次大，就是新的一轮。</li>
@@ -1277,25 +1450,26 @@ const SPEC = [
     <pre>${esc(FIGURES.quiet)}</pre><pre>${esc(FIGURES.dot)}</pre><pre>${esc(FIGURES.mark)}</pre>
     <h3>盈亏的两条路径</h3><p><code>phase-lit</code> 在这两条命令一一对应的路径之间变形，k 是明暗界线的位置（1 没有亮面，0 半月，−1 满月），中间的形状就是两条路径按比例相加。</p>
     <pre>k = 0.5（月牙，循环的起点）\n${phasePath(.5)}\n\nk = −1（满月，静止形态）\n${phasePath(-1)}</pre>`},
-  {id:'long', title:'长时间的故障', html:()=>`<p>只用于 S8 和 S10。“已经持续了多久”S8 由程序给出，S10 由界面从进入时开始计时。S9 不做任何调暗和换位。</p>`+
+  {id:'long', title:'长时间的故障', html:()=>`<p>只用于 S8 和 S10。“已经持续了多久”S8 由程序给出，S10 由界面从进入时开始计时。S7（卡顿）和 S9（安全模式）不做任何调暗和换位。</p>`+
     tbl(['持续时间','变化','参数'],[
       ['满 '+T0.frameFade.join('、')+' 秒','旧画面隐去：遮罩分三步加深，到第三步就是纯色底','86% → 92% → 97% → 100%，每步 600 ms（frame.fade）。到点就做，不必等状态转换'],
-      ['满 '+T0.late/60+' 分钟','调暗次要元素','标题 ink → ink2（bg 上 '+ratio('#E8E6DC','#141413')+'），说明 ink2 → ink3（'+ratio('#B0AEA5','#141413')+'），图形 alpha 70%。只在状态转换的瞬间生效'],
-      ['之后每 '+T0.late/60+' 分钟','内容整体换一个位置','偏移量（dp）依次取 '+SHIFTS.map(s=>'('+s.join(', ')+')').join(' ')+'，循环使用。只在状态转换的瞬间跳过去，不做过渡、不持续漂移；向上的偏移不得让标题越出安全区，余量不够就取 0']])+
+      ['满 '+T0.late/60+' 分钟','调暗次要元素','标题 ink → ink2（bg 上 '+ratio('#E8E6DC','#141413')+'），说明 ink2 → ink3（'+ratio('#B0AEA5','#141413')+'），图形 alpha 70%。S8 只在状态转换的瞬间生效；S10 可以连着几天没有任何状态转换，到点就做'],
+      ['之后每 '+T0.late/60+' 分钟','内容整体换一个位置','偏移量（dp）依次取 '+SHIFTS.map(s=>'('+s.join(', ')+')').join(' ')+'，循环使用。S8 只在状态转换的瞬间跳过去，S10 到点就跳；不做过渡、不持续漂移；向上的偏移不得让标题越出安全区，余量不够就取 0']])+
     `<p>恢复播放后，调暗和偏移都清零。</p>`},
   {id:'launch', title:'启动窗口（S1）', html:()=>`<p>底色 <code>#141413</code>（<code>windowBackground</code> 与启动窗口背景同色）。图标见“图标、横幅、启动窗口”一节；它与 S2 这样衔接：</p>
     <ul><li>启动窗口的图标由系统画在屏幕正中 (480, 270)。它就是“标记”，画布 96×96 dp。</li>
-    <li>S2 的第一帧：在同一位置原样画出标记（alpha 1，没有淡入），此时没有文字，也没有加载指示。系统有没有显示启动窗口，这一帧都一样。</li>
-    <li>随后标记用 480 ms 下移 30 dp，落到加载指示的圆心 (480, 300)（boot.glide）；后 240 ms 里它淡出（boot.fade），加载指示同时淡入并开始循环，文字再晚 80 ms 淡入。</li>
+    <li>S2 的第一帧：在同一位置原样画出标记（alpha 1，没有淡入），此时没有文字，也没有加载动画。系统有没有显示启动窗口，这一帧都一样。</li>
+    <li>标记先不动，等系统的启动窗口消失（boot.hold）：启动窗口盖在上面时，下面的东西动了也看不见。没有启动窗口时没有人来通知，所以最多等 ${T0.bootHoldMax} ms。</li>
+    <li>启动窗口一消失，标记用 480 ms 下移 30 dp，落到加载动画的圆心 (480, 300)（boot.glide）；后 240 ms 里它淡出（boot.fade），加载动画同时淡入并开始循环，文字再晚 80 ms 淡入。</li>
     <li>S12（崩溃重启）之后的 S2 相同。动画关闭时不画标记，直接显示 S2。</li></ul>`}
   /* —— Binding screen and menu —— */
   ,{id:'copy', title:'文案：默认版和长者版', html:()=>{ const f=COPY.fail, e=COPY_ELDER.fail;
-    return `<p>默认版与今天的 app 一字不差。长者版是建议：把“服务器、证书、账号、绑定、重试”换成大白话；没列出的句子两版相同。用哪一版由一个设置项或构建参数决定，版式按较长的一版核算（都已放得下）。原型右侧的“文案”开关可以切换。</p>`+
+    return `<p>默认版与今天的 app 一字不差，只多了绑定成功的一句。长者版把“服务器、证书、账号、绑定、重试”换成大白话；没列出的句子两版相同。在维护菜单「显示」页的「文本风格」里选（默认、长者），立即生效并保存，默认是默认版；版式按较长的一版核算（都已放得下）。菜单和手机页面只有一版。原型右侧的“文本风格”开关与电视上的这项设置是同一个。</p>`+
     tbl(['位置','默认版','长者版'],[['倒计时一行',COPY.R(5),COPY_ELDER.R(5)+'；超过 90 秒时「'+COPY_ELDER.R(120)+'」，每分钟才变一次'],
       ['S10 标题',COPY.S10,COPY_ELDER.S10+'（与 S9 统一）'],['S11 标题',COPY.S11.replace('\n','⏎'),COPY_ELDER.S11.replace('\n','⏎')],
       ['绑定成功后的一句（新增）',COPY.bound,COPY_ELDER.bound],
       ...Object.keys(e).map(k=>['S8 标题',f[k].title.replace('\n','⏎'),e[k].title.replace('\n','⏎')])])+
-    `<p>「${COPY.bound}」是新增的一句，只在绑定成功后显示，直到第一帧出来，至少 3 秒；不想加就把它留空，那时显示 S3、S4 的原句。</p>`; }}
+    `<p>「${COPY.bound}」是新增的一句，只在绑定成功后显示，直到第一帧出来，至少 3 秒。</p>`; }}
   ,{id:'bindscreen', title:'绑定画面（S11）', html:()=>{ const B=TOKENS.bind;
     return `<p>不透明的一整层，底色 <code>bg</code>。左边是二维码，右边一栏左对齐：标题给老人看，分隔线以下给家人看。标题 54 sp，是全屏最醒目的一句；核对码降到 48 sp，与「核对码」标签排在同一行，省出的高度给了标题。</p>`+
     tbl(['元素','位置和尺寸（dp）','说明'],[
@@ -1307,41 +1481,67 @@ const SPEC = [
       ['说明',`核对码下方 ${B.helpGap}，bindSmall，三行`,'最后一行是原文里的按键提示，除此以外没有别的按键提示']])+
     `<ul><li>进场：二维码准备好的那一刻整层用 500 ms 淡入（bind.in）；在那之前，前一个提示继续显示。</li>
     <li>这个画面允许电视自己进入屏保或休眠，不做调暗和换位。</li>
-    <li>绑定成功：查询得知已绑定的同一刻，下面的提示层换成加载指示和一句话（底色保持纯色；默认版「${COPY.bound}」），绑定画面用 400 ms 淡出（bind.ok）。这句话一直留到第一帧出来，经过 S3、S4 时不换字；至少停留 3 秒，之后第一帧一到，照常用 400 ms 让开；视频和声音不等它。用旧密码播放的电视绑定成功时也显示这一句。</li>
+    <li>绑定成功：查询得知已绑定的同一刻，下面的提示层换成加载动画和一句话（底色保持纯色；默认版「${COPY.bound}」），绑定画面用 400 ms 淡出（bind.ok）。这句话一直留到第一帧出来，经过 S3、S4 时不换字；至少停留 3 秒，之后第一帧一到，照常用 400 ms 让开；视频和声音不等它。用旧密码播放的电视绑定成功时也显示这一句。</li>
     <li>字体 1.3 倍时右栏总高约 ${(54*1.45*2*1.3+26+48*1.45*1.3+6+22*1.45*3*1.3).toFixed(0)} dp，仍在 ${B.colH} 之内。</li></ul>`; }}
-  ,{id:'menu', title:'维护菜单', html:()=>{ const U=TOKENS.menu, H=TOKENS.hold;
-    return `<p>给家人用，朴素、可靠。整层盖在最上面，底色 <code>menuScrim</code> 不透明：背后是视频、带加载指示的提示，还是白色的二维码，菜单都一模一样。下面的东西照常运行，不隐藏、不暂停，声音继续。</p>
-    <h3>版式</h3><p>每一页两栏，放在一个可以上下滚动的容器里：左栏是标题、（有的页）二维码、一列按钮；右栏是内容文字。按钮顺序不变，每个单独一行。</p>`+
-    tbl(['项目','数值（dp）'],[['内边距',`左 ${U.padX}，右 ${U.padRight}，上下 ${U.padY}`],['左栏',`宽 ${U.colW}；标题下留 ${U.titleGap}；二维码 ${U.qr}×${U.qr}，下留 ${U.titleGap}`],
-      ['两栏间隔',U.gap],['右栏','宽 '+U.textW+'；文字 menuBody，上边比标题低 4'],
-      ['按钮',`宽 ${U.colW}，最小高 ${U.btnMinH}，间隔 ${U.btnGap}，圆角 ${U.btnRadius}，文字左右各留 ${U.btnPadX}`],
-      ['滚动',`焦点移到屏幕外的按钮时，滚到它离上下边 ${U.padY}；焦点已在头尾时再按上下，每次滚 ${U.scrollStep}`]])+
+  ,{id:'menu', title:'维护菜单', html:()=>{ const U=TOKENS.menu, H=TOKENS.hold, D=COPY.menu.display;
+    return `<p>给家人用，朴素、可靠。整层盖在最上面，底色 <code>menuScrim</code> 不透明：背后是视频、带加载动画的提示，还是白色的二维码，菜单都一模一样。下面的东西照常运行，不隐藏、不暂停，声音继续。</p>
+    <h3>版式</h3><p>每一页两栏，放在一个可以上下滚动的容器里：左栏是标题、（有的页）二维码、一列按钮；右栏是内容。按钮顺序不变，每个单独一行。只有「显示」页不同：左栏加宽，放两行选项方块，右栏是预览（见下）。</p>`+
+    tbl(['项目','数值（dp）'],[['内边距',`左 ${U.padX}，右 ${U.padRight}，上下 ${U.padY}`],['左栏',`宽 ${U.colW}（「显示」页 ${U.wideColW}）；标题下留 ${U.titleGap}；二维码 ${U.qr}×${U.qr}，下留 ${U.titleGap}`],
+      ['两栏间隔',U.gap],['右栏','宽 '+U.textW+'（「显示」页 '+U.previewW+'）；文字 menuBody，上边比标题低 4'],
+      ['按钮',`宽 ${U.colW}，最小高 ${U.btnMinH}，间隔 ${U.btnGap}，圆角 ${U.btnRadius}，文字左右各留 ${U.btnPadX}。主菜单有七到八项，用紧凑尺寸：最小高 ${U.denseMinH}，间隔 ${U.denseGap}`],
+      ['滚动',`焦点移到屏幕外的按钮时，滚到它离上下边 ${U.padY}；焦点回到第一行时滚到顶，标题完整可见；焦点已在头尾时再按上下，每次滚 ${U.scrollStep}`]])+
     `<h3>打开</h3><ul><li>暗号（${H.seqMs/1000} 秒内 上 上 下 下 左 右 左 右）输完之前，屏幕上什么都不出现。</li>
     <li>输完后 ${H.armMs/1000} 秒内按下确认键：在 (${H.x}, ${H.y}) 出现长按进度，直径 ${H.plate} 的深色小圆衬底上一个直径 ${H.ring} 的圆环，${H.ms/1000} 秒走满。松手或走满的同一刻立刻移除，没有淡出。只用“按下”“松开”计时。</li>
     <li>走满后菜单打开；此时确认键还按着，这一次松开不算点击。在 S10、S11 上按下确认键直接打开，同样不算点击。</li>
     <li>菜单一出现就可以操作，焦点在「继续播放」。打开、关闭、换页的淡入淡出只是装饰，按键不等它们。</li></ul>
-    <h3>关闭</h3><p>返回键：子页回主菜单（焦点回到进来时的那个按钮），主菜单则关闭。Home 键关闭。无操作超时自动关闭：60 秒，「绑定电视」页 10 分钟，「设为默认桌面」页 15 分钟。</p>
+    <h3>关闭</h3><p>返回键：子页回主菜单（焦点回到进来时的那个按钮），主菜单则关闭。Home 键关闭。无操作超时自动关闭：60 秒，「绑定电视」页 10 分钟，「设为默认桌面」页 15 分钟。休眠的时间也算在内：唤醒时已经超时的菜单直接不在了，不淡出，不在老人面前闪一下。</p>
     <h3>各页</h3><ul>
-    <li>主菜单：六个按钮，右栏空着。</li>
-    <li>绑定电视：左栏有二维码的位置，读取中和读不到密钥时是一个同样大小的空框，「返回」不会上下跳。「正在读取…」旁边有一个 24 dp 的小加载指示（loop.mini）。每 3 秒刷新，内容变了才替换。</li>
-    <li>设为默认桌面：二维码和三个按钮在左栏，说明、地址行、状态在右栏。字体 1.0 倍、状态不超过两行、没有“上一次结果”时，左栏高 ${(34*1.45+14+200+14+3*56+20).toFixed(0)}，右栏约 435，都在 ${540-2*U.padY} 之内，整页不用滚动。地址行单独一行、不折行、前面不加标签。“上一次结果”放在右栏最上面，下面一条分隔线。状态是「${COPY.menu.homeStatus.working}」时，它前面有小加载指示。没有家庭网络时左栏没有二维码。</li>
+    <li>主菜单：七个按钮——${COPY.menu.order.slice(0,7).map(k=>'「'+COPY.menu.items[k]+'」').join('')}，右栏空着；字体 1.0 倍时正好一屏。还没有设为默认桌面时多一项「${COPY.menu.items.leave}」，排在最后，焦点移到它时向下滚。按下后菜单关闭、本 app 有序结束，回到电视原来的桌面，播放停止；不算崩溃。设为默认桌面以后没有这一项：桌面无处可退，关机用遥控器的电源键。查不到谁是默认桌面时，按已经是默认桌面处理。</li>
+    <li>绑定电视：左栏有二维码的位置，读取中和读不到密钥时是一个同样大小的空框，「返回」不会上下跳。「正在读取…」旁边有一个 24 dp 的小加载动画（loop.mini）。每 3 秒刷新，内容变了才替换；这一页开着期间，电视每 10 秒向服务器问一次（平时每分钟一次）。</li>
+    <li>绑定电视 · 绑定成功：这一页开着时家人在手机上绑定成功，整页换成另一页（menu.page）：右栏最上面是「${COPY.menu.bindDone}」（menuTitle 的字号和颜色），下面两句说明；左栏没有二维码，按钮是「${COPY.menu.items.resume}」（有焦点）和「返回」。60 秒不操作自动关闭。只改一行状态的话，没有人注意得到。</li>
+    <li>设为默认桌面：二维码和三个按钮在左栏，说明、地址行、状态在右栏。字体 1.0 倍、状态不超过两行、没有“上一次结果”时，左栏高 ${(34*1.45+14+200+14+3*56+20).toFixed(0)}，右栏约 435，都在 ${540-2*U.padY} 之内，整页不用滚动。地址行单独一行、不折行、前面不加标签，放不下时缩小字号（要照着它输入，断成两行就输不对了）。“上一次结果”放在右栏最上面，下面一条分隔线。状态是「${COPY.menu.homeStatus.working}」时，它前面有小加载动画。没有家庭网络时左栏没有二维码。</li>
     <li>音轨：当前的选择是“已选中”状态并获得焦点。还没开始播放时只有一句话和「返回」。</li>
+    <li>显示：两项设置，各是一行选项方块，右栏是预览；见下面的“「显示」页”。</li>
     <li>诊断信息：右栏逐行显示，过长的英文在任意位置折行。</li>
-    <li>菜单各页没有持续的动画，除了上面两处的小加载指示；状态文字每秒刷新时只换字。</li></ul>`; }}
+    <li>菜单各页没有持续的动画，除了上面两处的小加载动画和「显示」页的预览；状态文字每秒刷新时只换字。</li></ul>
+    <h3>「显示」页</h3><p>两项设置各占一组：组名在上，下面一行选项方块，每个方块是图标在上、名称在下。两组下面是「返回」。右栏是一个预览框，选了什么马上看得到。</p>`+
+    tbl(['项目','数值（dp）和说明'],[
+      ['两组',`「${D.loader}」：${Object.values(D.loaders).join('、')}；「${D.copy}」：${Object.values(D.copies).join('、')}。组名 menuLabel，下留 ${U.labelGap}；两组之间、第二组与「返回」之间各留 ${U.groupGap}`],
+      ['选项方块',`宽 ${U.tileW}，间隔 ${U.tileGap}，从左栏的左边排起；内边距上 ${U.tilePad[0]}、左右 ${U.tilePad[1]}、下 ${U.tilePad[2]}。图标 ${U.tileIcon}×${U.tileIcon}，水平居中；下留 ${U.tileLabelGap}；名称 menuTile，一行，居中。高 = ${U.tilePad[0]} + ${U.tileIcon} + ${U.tileLabelGap} + 名称行高 + ${U.tilePad[2]}，字体 1.0 倍时 ${U.tilePad[0]+U.tileIcon+U.tileLabelGap+34+U.tilePad[2]}。圆角、底色、焦点外圈、缩放与按钮相同`],
+      ['已选中的一项',`内描边 2（ink3）；名称和图标用 ink；右上角一个 ${U.tileCheck}×${U.tileCheck} 的对勾，距上边和右边各 ${U.tileCheckInset}。焦点在它上面时描边隐去，对勾、图标、名称都变成 bg 色。不只靠颜色：有对勾，也有描边`],
+      ['「返回」',`按钮，宽 ${U.colW}，在两组下面`],
+      ['预览框',`右栏，宽 ${U.previewW}。上边与「${D.loader}」组名的上边对齐，下边与「${D.copy}」那一行方块的下边对齐。描边 2（track），圆角 8；描边以内上留 8、左右各 ${U.previewPad}、下留 14。左上角是「${D.preview}」两个字（menuLabel）；其余的空间里上下居中放：加载动画 96×96（当前选中的样式，循环），下留 10，一句示例（字号和颜色同 body，居中，放不下时按 balanced 折成两行）`],
+      ['示例句子','「服务器暂时没有信号」这一句在当前文本风格下的说法：默认版「'+COPY.fail.server.title+'」，长者版「'+COPY_MERGED.fail.server.title+'」']])+
+    `<ul><li>焦点：进入这一页时，在「${D.loader}」里当前选中的那一项上。左右键在一行里移动，到头不动，不绕回另一头。上下键在三行之间切换：「${D.loader}」一行、「${D.copy}」一行、「返回」。进入一行选项时，焦点落在这一行当前选中的那一项上——上下走一遍再按确认键，不会改掉任何设置。在第一行按上、在「返回」上按下，是滚动（同别的页）。</li>
+    <li>确认键：选中焦点所在的那一项，立即生效并保存，焦点不动。对勾和描边移过去，预览同时换成新的样式或新的句子，不做过渡；菜单下面的提示也在同一刻改变，关掉菜单看到的已经是新的。</li>
+    <li>「${D.loaders.random}」：每次新的等待换一个样式，与上一次不同；一次等待当中不换。预览按同样的规则抽一个；焦点留在「${D.loaders.random}」上再按一次确认键，再抽一次。</li>
+    <li>「${D.preview}」两个字不能省：框里是一句「${COPY.fail.server.title}」，没有这两个字，会被当成真的出了故障。</li>
+    <li>这一页唯一持续在动的是预览里的加载动画；动画关闭时它是静止形态。方块里的图标不动。</li>
+    <li>字体 1.3 倍时整页仍在一屏之内，不用滚动（见“布局标注”）。</li></ul>`; }}
   ,{id:'buttons', title:'按钮的状态', html:()=>`<p>焦点不只靠颜色：底色由暗变亮（明度反转）、外面多一圈 3 dp 的描边（与按钮之间空 4 dp）、整体放大到 1.03。每个按钮自己变，没有在按钮之间滑动的高亮块。过渡 120 ms，按下 80 ms，随时可以被下一次按键打断。</p>
     <div class="btnstates">${[['','系统设置','默认'],['f','继续播放','获得焦点'],['f p','继续播放','按下确认键（松开时执行）'],['s','✓ 跟随节目默认','已选中'],['s f','✓ 跟随节目默认','已选中并获得焦点'],['','✓ 音轨 2：一个比较长的名称 · 语言','文字折成两行（此处为占位文字）']]
-      .map(([c,t,n])=>`<figure><div class="mbtn ${c}" style="width:296px">${t}</div><figcaption>${n}</figcaption></figure>`).join('')}</div>`+
+      .map(([c,t,n])=>`<figure><div class="mbtn ${c}" style="width:296px">${t}</div><figcaption>${n}</figcaption></figure>`).join('')}</div>
+    <h3>选项方块（「显示」页）</h3><p>同一套状态，内容换成图标在上、名称在下。“已选中”多一个右上角的对勾。</p>
+    <div class="btnstates tiles">${[['','tTide','潮线','默认'],['f','tTide','潮线','获得焦点'],['f p','tTide','潮线','按下确认键（松开时选中）'],['s','tOrbit','月行','已选中'],['s f','tOrbit','月行','已选中并获得焦点'],['s','tElder','长者','已选中（文本风格）']]
+      .map(([c,i,t,n])=>`<figure><div class="mbtn mtile ${c}"><span class="tchk">${rawFig('tCheck')}</span><span class="tico">${rawFig(i)}</span><span class="tlab">${t}</span></div><figcaption>${n}</figcaption></figure>`).join('')}</div>`+
     tbl(['状态','底色','描边','文字','缩放'],[
       ['默认','btn（#FAF9F5 9%）','无','ink2','1'],
       ['获得焦点','btnFocus（#FAF9F5）','外圈 3 dp，btnFocus，距按钮 4 dp','bg（#141413），对比 '+ratio('#141413','#FAF9F5'),'1.03'],
       ['按下确认键','btnPress（#E8E6DC）','外圈同色','bg','0.98'],
       ['已选中','btn','内描边 2 dp，ink3','ink；文字以「✓ 」开头','1'],
       ['已选中并获得焦点','同“获得焦点”','同“获得焦点”','bg','1.03'],
+      ['选项方块 · 已选中','btn','内描边 2 dp，ink3','名称和图标 ink；右上角对勾 ink（不在文字前面加「✓ 」）','1'],
+      ['选项方块 · 其余状态','同按钮','同按钮','名称、图标、对勾同一个颜色；图标里的月亮和小圆点始终是 accent','同按钮'],
       ['文字折成两行','同上各状态','同上','行高 1.4；上下内边距各 6，按钮随文字增高','同上']])}
-  ,{id:'figures2', title:'图形：小加载指示和长按进度', html:()=>`<div class="figs"><figure><div style="width:24px;height:24px;margin:36px auto" data-fig="mini" data-m="loop"></div><figcaption>小加载指示 24×24</figcaption></figure>
+  ,{id:'figures2', title:'图形：小加载动画和长按进度', html:()=>`<div class="figs"><figure><div style="width:24px;height:24px;margin:36px auto" data-fig="mini" data-m="loop"></div><figcaption>小加载动画 24×24</figcaption></figure>
       <figure><div style="width:60px;height:60px;margin:18px auto" id="specHold"></div><figcaption>长按进度 60×60</figcaption></figure></div>
-    <p>小加载指示：<code>mini-turn</code> 绕 (12,12) 匀速旋转，3200 ms 一圈；静止形态是一个完整的小圆环。长按进度：<code>hold-arc</code> 的 trimPathEnd 在按住的 3 秒里从 0 走到 1。</p>
+    <p>小加载动画：<code>mini-turn</code> 绕 (12,12) 匀速旋转，3200 ms 一圈；静止形态是一个完整的小圆环。长按进度：<code>hold-arc</code> 的 trimPathEnd 在按住的 3 秒里从 0 走到 1。</p>
     <pre>${esc(FIGURES.mini)}</pre><pre>${esc(FIGURES.hold)}</pre>`}
+  ,{id:'tiles', title:'图形：「显示」页的选项图标', html:()=>`<p>画布 44×44 dp，线宽 3 到 3.5 dp，只有路径。<code>currentColor</code> 是方块里文字的颜色：平时 ink2，已选中 ink，获得焦点时 bg；图标里的月亮和小圆点固定用 accent。图标不动。前三个是三种加载动画各自最好认的样子，不是它们的静止形态；「潮线」的图标就是标记本身。</p>
+    ${[['#141413','#E8E6DC','',''],['#FAF9F5','#141413','（获得焦点时）','color:#5e5d59']].map(([bg,ink,more,cap])=>`<div class="figs tilefigs" style="margin-bottom:12px">${TILE_ICONS.map(([k,n])=>{ const s=k==='tCheck'?14:44;
+      return `<figure style="background:${bg}"><div style="width:${s}px;height:${s}px;margin:${(96-s)/2}px auto;color:${ink}" data-raw="${k}"></div><figcaption style="${cap}">${n}${more}</figcaption></figure>`; }).join('')}</div>`).join('')}`+
+    tbl(['图标','用在','画的是什么'],TILE_ICONS.map(([k,n,w])=>['<code>'+k+'</code>',n,w]))+
+    TILE_ICONS.map(([k])=>`<pre>${esc(FIGURES[k])}</pre>`).join('')}
   /* —— Phone pages, icons, closing sections —— */
   ,{id:'pages', title:'手机页面', html:()=>`<p>两个页面和电视是一家人：同样的象牙白和夜色、同一个标记、常规字重、出错也平静。每个页面只有一种布局，状态之间只是换文字和显隐。浅色和深色跟随手机的设置。原型的画面一览里，预览用的就是下面这份原文。</p>
     <h3>颜色与电视 token 的对应</h3>`+tbl(['CSS 变量','浅色','深色','电视上的 token（浅 / 深）','用途'],PHONE_COLORS.map(c=>['<code>'+c[0]+'</code>','<span class="sw" style="background:'+c[1]+'"></span> <code>'+c[1]+'</code>','<span class="sw" style="background:'+c[2]+'"></span> <code>'+c[2]+'</code>',c[3],c[4]]))+
@@ -1368,10 +1568,11 @@ const SPEC = [
       <figure><div style="width:48px;height:48px;margin:30px auto;background:#5e5d59;border-radius:6px;padding:6px;box-sizing:border-box" data-raw="iconMono"></div><figcaption>单色剪影（通知小图标）</figcaption></figure></div>
     <div style="position:relative;width:320px;height:180px;margin:14px 0;border:1px solid var(--rule)" id="bannerDemo"><div data-raw="banner" style="width:320px;height:180px"></div>${BANNER_TEXT.map(b=>`<span style="position:absolute;left:${b.x}px;top:${b.base-b.size*1.06}px;font:${b.size}px/1.2 var(--ui);color:${b.color};letter-spacing:${String(b.ls).replace(' ','')};white-space:nowrap">${b.t}</span>`).join('')}</div>`+
     tbl(['资源','规格'],[
-      ['自适应图标 · 前景','只含路径，viewBox 0 0 108 108，图形在正中 66×66 之内（x 21.5–86.5，y 33–75）。源码见下'],
+      ['自适应图标 · 前景','只含路径和一个缩放用的组，viewBox 0 0 108 108。标记整体缩小到 0.9，落在 x 24.8–83.3、y 35.1–72.9：潮线的两端离中心 31.9，在直径 66 的圆以内，桌面把图标裁成圆形时切不到。源码见下'],
       ['自适应图标 · 背景','颜色 token <code>bg</code>（#141413）'],
-      ['单色剪影','同一个标记，viewBox 0 0 24 24，全部 #FFFFFF；月亮是实心圆，潮线线宽 2'],
-      ['电视横幅 320×180','底色 bg；图形只用路径（源码见下）。文字另行排版后合成位图：'+BANNER_TEXT.map(b=>`「${b.t}」${b.font}，${b.size} px，字距 ${b.ls}，左边 x = ${b.x}，基线 y = ${b.base}，颜色 ${b.color}`).join('；')],
+      ['自适应图标 · 单色层','直接用前景层，系统会把它染成一种颜色'],
+      ['单色剪影（通知小图标）','同一个标记，viewBox 0 0 24 24，全部 #FFFFFF；月亮是实心圆，潮线线宽 2'],
+      ['电视横幅 320×180','底色 bg；图形只用路径（源码见下）。文字按下面的参数排版，由同一目录的 Banner.java 转成路径，和图形写进同一个矢量图：'+BANNER_TEXT.map(b=>`「${b.t}」${b.font}，${b.size} px，字距 ${b.ls}，左边 x = ${b.x}，基线 y = ${b.base}，颜色 ${b.color}`).join('；')],
       ['启动窗口（S1）','底色 bg。图标是 splash：viewBox 0 0 288 288，标记画在正中的 96×96 里（与 S2 首帧的标记同位置、同大小）。Android 12 及以上设为 windowSplashScreenAnimatedIcon，背景色 windowSplashScreenBackground = bg；更早的系统用 windowBackground：bg 上居中一个 96 dp 的标记']])+
     `<pre>${esc(FIGURES.iconFg)}</pre><pre>${esc(FIGURES.iconMono)}</pre><pre>${esc(FIGURES.banner)}</pre><pre>${esc(FIGURES.splash)}</pre>`}
   ,{id:'layout', title:'布局标注', html:()=>`<p>全部是整数 dp，画面 960×540；虚线是安全区。行高按字号的 1.45 倍取整。</p>
@@ -1380,9 +1581,10 @@ const SPEC = [
     tbl(['字体','标题','标题的位置','说明','说明的位置','离安全区的余量'],promptRows())+
     `<h3>绑定画面</h3>${diagram(bindBoxes(1),'绑定画面的布局')}<p>字体 1.0 倍：</p>${boxTable(bindBoxes(1))}<p>字体 1.3 倍：</p>${boxTable(bindBoxes(1.3))}
     <h3>维护菜单 · 设为默认桌面页</h3>${diagram(menuBoxes('home',1),'设为默认桌面页的布局')}<p>字体 1.0 倍：</p>${boxTable(menuBoxes('home',1))}<p>右栏从上到下：“上一次结果”（可无，下面一条 2 dp 分隔线）、说明、地址行（上留 12）、状态（上留 8）。字体 1.3 倍时按钮高 ${Math.max(56,rd(24*1.3*1.4)+16)}，整页可滚动：</p>${boxTable(menuBoxes('home',1.3))}
-    <h3>维护菜单 · 主菜单</h3><p>字体 1.0 倍：</p>${boxTable(menuBoxes('main',1))}<p>字体 1.3 倍（最后一个按钮超出一屏，焦点移过去时滚动）：</p>${boxTable(menuBoxes('main',1.3))}
-    <p>其他子页：左栏与主菜单相同（「绑定电视」在标题和按钮之间多一个 200×200 的二维码或空框）；右栏文字从 x = ${TOKENS.menu.padX+TOKENS.menu.colW+TOKENS.menu.gap}、y = ${TOKENS.menu.padY+4} 开始，宽 ${TOKENS.menu.textW}。</p>
-    <h3>按钮</h3>`+tbl(['项目','数值（dp）'],[['宽 × 最小高','296 × 56；文字折成两行时随内容增高'],['内边距','左右 20（其中 2 是透明边框），上下 8'],['圆角','8'],['文字','24 sp，行高 1.4，左对齐，垂直居中'],['已选中的内描边','2，ink3'],['焦点外圈','线宽 3，距按钮 4，圆角 12；不占布局空间'],['缩放','以按钮中心为支点：焦点 1.03，按下 0.98'],['按钮间隔','10']])+
+    <h3>维护菜单 · 主菜单</h3><p>七个按钮，紧凑尺寸（最小高 ${TOKENS.menu.denseMinH}，间隔 ${TOKENS.menu.denseGap}）。字体 1.0 倍，正好一屏；有第八项「${COPY.menu.items.leave}」时它在一屏之外：</p>${boxTable(menuBoxes('main',1))}<p>字体 1.3 倍（后面的按钮超出一屏，焦点移过去时滚动）：</p>${boxTable(menuBoxes('main',1.3))}
+    <h3>维护菜单 · 显示页</h3>${diagram(menuBoxes('display',1),'显示页的布局')}<p>字体 1.0 倍：</p>${boxTable(menuBoxes('display',1))}<p>字体 1.3 倍，仍在一屏之内：</p>${boxTable(menuBoxes('display',1.3))}
+    <p>其他子页：左栏与主菜单相同，但按钮用普通尺寸（「绑定电视」在标题和按钮之间多一个 200×200 的二维码或空框）；右栏文字从 x = ${TOKENS.menu.padX+TOKENS.menu.colW+TOKENS.menu.gap}、y = ${TOKENS.menu.padY+4} 开始，宽 ${TOKENS.menu.textW}。</p>
+    <h3>按钮</h3>`+tbl(['项目','数值（dp）'],[['宽 × 最小高','296 × 56（主菜单 296 × 52）；文字折成两行时随内容增高'],['内边距','左右 20（其中 2 是透明边框），上下 8'],['圆角','8'],['文字','24 sp，行高 1.4，左对齐，垂直居中'],['已选中的内描边','2，ink3'],['焦点外圈','线宽 3，距按钮 4，圆角 12；不占布局空间'],['缩放','以按钮中心为支点：焦点 1.03，按下 0.98'],['按钮间隔','10（主菜单 8）'],['选项方块','见“维护菜单”里的“「显示」页”']])+
     `<h3>长按进度</h3><p>60×60 的画布，左上角 (450, 270)，圆心 (480, 300)。</p>`}
   ,{id:'transitions', title:'状态转换表', html:()=>`<p>默认规则见“呈现规则”：每次状态变化，遮罩、图形、标题、说明各自“从当前值出发，朝新目标走”。下表逐条列出常见的转换和例外。任何一条都可能被下一条打断。</p>`+tbl(['从','到','什么时候','屏幕上发生什么'],TRANSITIONS)}
   ,{id:'changes', title:'行为改动表', html:()=>tbl(['改了什么','今天','建议','为什么','工程上要配合什么'],CHANGES)}
@@ -1397,7 +1599,7 @@ const FIG_NOTES = {
   phase:'循环：<code>phase-lit</code> 的 k 在 0.5 与 −1 之间来回，6400 ms 一个周期。倒计时：k = 0.5 − 1.5×f（满月慢慢缺成月牙）。静止：k = −1，满月。轮廓 <code>phase-rim</code> 和海平线 <code>phase-sea</code> 不动。'
 };
 function renderSpec(){ SPEC_LOADERS.forEach(l=>CLK.loaders.delete(l)); SPEC_LOADERS.length=0;
-  $('#spec').innerHTML=`<section><h1>直播桌面 · 实现规格</h1><p>单位：1 dp = 1 sp = 原型里的 1 个 CSS 像素。下面的表格与原型用的是同一份数据。读的顺序建议：意象 → 颜色、字号 → 呈现规则、状态转换表 → 动效表、图形 → 布局标注 → 绑定画面、维护菜单、按钮 → 手机页面 → 图标；最后两张表是要和产品确认的行为改动和文案建议。</p></section>`+
+  $('#spec').innerHTML=`<section><h1>直播桌面 · 实现规格</h1><p>单位：1 dp = 1 sp = 原型里的 1 个 CSS 像素。下面的表格与原型用的是同一份数据。读的顺序建议：意象 → 颜色、字号 → 呈现规则、状态转换表 → 动效表、图形 → 布局标注 → 绑定画面、维护菜单（含「显示」页）、按钮 → 手机页面 → 图标；最后两张表是要和产品确认的行为改动和文案建议。</p></section>`+
     SPEC.map(s=>`<section id="spec-${s.id}"><h2>${s.title}</h2>${s.html()}</section>`).join('');
   document.querySelectorAll('#spec [data-fig]').forEach(h=>{ const f=h.dataset.fig, m=h.dataset.m;
     if(VARIANTS[f]){ const l=new Loader(h,f); l.preview=m; if(m==='loop') l.setMode('loop'); if(m==='count') l.setMode('count'); SPEC_LOADERS.push(l); }
@@ -1419,52 +1621,66 @@ const HOME_RULES=[['pair','否','—','三步说明、配对码输入框、「�
   ['choose','否','是','「停用…」「我知道可能要重新连接 Wi-Fi，继续」「恢复…」','—','陶土橙描边 + 安静图形'],
   ['choose','是','任意','同上两行','全部禁用；确认一步自动收起','转圈'],['done','—','—','两组都隐藏，只剩状态文字；停止查询','—','绿底 + 对勾'],
   ['还没有回答','—','—','两组都隐藏','—','「正在连接电视…」+ 转圈']];
+/* The icons of the option tiles: [key in FIGURES, where it is used, what it shows] */
+const TILE_ICONS=[['tOrbit','加载动画 · 月行','轨道、四分之一圈的尾巴、走在前面的月亮'],['tTide','加载动画 · 潮线','月亮和一条潮线，就是标记'],['tPhase','加载动画 · 盈亏','月牙（k = 0.5）、月亮的轮廓、海平线'],
+  ['tRandom','加载动画 · 随机','两条交叉的线，各带一个箭头：换着来'],['tDefault','文本风格 · 默认','三行字，最后一行短'],['tElder','文本风格 · 长者','一副老花镜'],['tCheck','已选中的方块右上角（14×14）','对勾']];
 /* Transition table: [from, to, when, what happens on screen (ids of the motion table)] */
 const TRANSITIONS = [
-  ['S1','S2','进程的第一帧','标记原样画在正中，boot.glide + boot.fade；fig.in 延迟 240、text.in 延迟 320'],
+  ['S1','S2','进程的第一帧','标记原样画在正中，等启动窗口消失（boot.hold，最多 500 ms）；然后 boot.glide + boot.fade，fig.in 延迟 240、text.in 延迟 320'],
   ['S2','S3 → S4','开机时','画面不变（开机只说一句话）'],
   ['S2 / S4','S5','第一帧出来','layer.out：遮罩、图形、文字同时淡出，循环停止'],
-  ['S5 或黑屏','S3','唤醒、从设置回来','layer.in + fig.in；满 1.6 秒才 text.in'],
+  ['黑屏','S3','唤醒、从设置回来','底色保持纯色；fig.in；满 1.6 秒才 text.in'],
+  ['S6 / S7','S3 → S4','卡顿当中播放器重新开始取流','画面不变：仍是同一次等待'],
   ['S3','S4','唤醒途中','已有文字则换一句话（swap），还没有文字则不变'],
   ['S5','S6','缓冲满 1.5 秒','stall.dim + fig.in，没有文字'],
   ['S6','S7','缓冲满 4 秒','stall.text + text.in'],
   ['S6 / S7','S5','得知画面恢复','layer.out'],
-  ['S7','S8','这次尝试失败','标题 swap；说明两行 text.in；加载指示 count.enter（请联系家人的画面：fig.cross 换成安静图形）'],
+  ['S7','S8','这次尝试失败','标题 swap；说明两行 text.in；加载动画 count.enter（请联系家人的画面：fig.cross 换成安静图形）'],
   ['S5','S8','不经过 S7 直接失败','layer.in + fig.in + text.in'],
-  ['S8','S3 → S4','倒计时到了，或提前重试','标题不变；倒计时一行 text.out（行高保留）；加载指示 count.exit。请联系家人的画面只有倒计时一行让位'],
-  ['S3 / S4','S8','又失败了','倒计时一行 text.in；加载指示 count.enter，新一轮 count.grow'],
+  ['S8','S3 → S4','倒计时到了，或提前重试','标题不变；倒计时一行 text.out（行高保留）；加载动画 count.exit。请联系家人的画面只有倒计时一行让位'],
+  ['S3 / S4','S8','又失败了','倒计时一行 text.in；加载动画 count.enter，新一轮 count.grow'],
   ['S8','S8','故障种类变了','标题 swap；两类画面之间切换时 fig.cross，说明第二行 text.in 或 text.out'],
   ['S8 / S10','S5','第一帧出来','layer.out；长时间的调暗和换位在淡完后清零'],
   ['S2','S8 / S10 / S11','启动后直接失败','标题、说明 swap；图形 count.enter 或 fig.cross；S11 见下'],
   ['任何状态','S12 → S2','崩溃重启','cut 成纯色底 1–2 秒，然后同 S1 → S2'],
   ['S12','S9','连续崩溃后','fig.in（小圆点）+ text.in'],
-  ['S9','S2','安全模式到时间','标题 swap；fig.cross（小圆点 → 加载指示）'],
+  ['S9','S2','安全模式到时间','标题 swap；fig.cross（小圆点 → 加载动画）'],
   ['任何提示','S11','二维码准备好','bind.in；下面的提示层清空（text.out）'],
-  ['S11','S3 → S4 → S5','查询得知已绑定','bind.ok，下面是纯色底 + 加载指示 + 一句话，不换字；第一帧 layer.out'],
+  ['S11','S3 → S4 → S5','查询得知已绑定','bind.ok，下面是纯色底 + 加载动画 + 一句话，不换字；至少停留 3 秒，之后第一帧一到就 layer.out。第一帧先到时，视频和声音在这句话下面照常开始'],
+  ['S5（用旧密码播放）','S3 → S4 → S5','约一分钟内查询得知已绑定，画面重新加载','layer.in（遮罩 86%）+ fig.in + text.in：同一句话，同样至少 3 秒；然后 layer.out'],
   ['任何状态','维护菜单','暗号后长按确认键满 3 秒；S10、S11 上按下确认键','hold.in → hold.fill → hold.out，然后 menu.open。下面的状态照常转换'],
   ['维护菜单','原来的状态','「继续播放」、主菜单上返回、Home、超时','menu.close；露出的是下面此刻的状态，不补播它的进场'],
   ['主菜单','子页 / 主菜单','确认、返回','menu.page；焦点变化 btn.focus / btn.blur，必要时 menu.scroll'],
+  ['菜单 · 绑定电视','菜单 · 绑定成功','这一页开着时查询得知已绑定（每 3 秒看一次）','menu.page：整页换成「✓ 绑定成功」，焦点在「继续播放」；60 秒不操作 menu.close'],
+  ['菜单 · 显示','同一页','在一个选项上按确认键','没有过渡：对勾和描边移到这一项，预览换成新的样式或句子；菜单下面的提示同时改变'],
+  ['主菜单','电视原来的桌面','「退出直播桌面」（只在还没有设为默认桌面时有）','menu.close，本 app 有序结束，播放停止'],
+  ['休眠','唤醒','菜单开着时休眠，醒来已经超过这一页的无操作时限','菜单直接不在了，不播 menu.close'],
   ['维护菜单','系统设置','「系统设置」「打开开发者选项」「打开“关于”」','没有过渡。返回键回来菜单还在；Home 键或超过 60 秒回来，菜单已关闭']
   /* ⚓ End of the TRANSITIONS registry: append above this line */
 ];
 /* Behavior changes: [what, today, proposed, why, what engineering has to do] */
 const CHANGES = [
   ['提示层版式','黑底上居中两行字，标题粗体','标题在上、图形居中、说明在下；中文一律常规字重；图形圆心固定 (480,300)','文字怎么变都推不动图形；合成粗体不好看','新布局；去掉 textStyle=bold'],
-  ['加载指示','没有','三个变体选一个（推荐月行），也可以每次等待随机换一个；等待期间连续，不重启','“等一等就好”要看得见','一个自绘 View 或矢量动画，生命周期跟随“一次等待”而不是单个状态'],
+  ['加载动画','没有','三种样式（默认月行），也可以每次等待随机换一个，在菜单的「显示」里选；等待期间连续，不重启','“等一等就好”要看得见','一个自绘 View 或矢量动画，生命周期跟随“一次等待”而不是单个状态'],
   ['倒计时图形','只有一行字','同一个图形歇下来的样子，归零不消失、接着转','归零不等于恢复','把每秒的整数剩余秒数交给图形；记住每轮第一次看到的值'],
   ['开机的三句话','启动 → 连接 → 缓冲各一句','「正在启动，请稍等…」留到第一帧','几秒内换三次字读不完','界面记住“这是开机”，S3、S4 不换字'],
-  ['唤醒','立刻出字','先只有加载指示，满 1.6 秒才出字','多数唤醒不到 1 秒','一个 1.6 秒的延时'],
-  ['卡顿','4 秒后盖 80% 的黑加字','1.5 秒出加载指示、遮罩 62%；4 秒出字、遮罩 86%','慢慢暗下来，不像突然黑屏','用播放器的缓冲状态起算，不等 4 秒'],
+  ['唤醒','立刻出字','纯色底上先只有加载动画，满 1.6 秒才出字','多数唤醒不到 1 秒；休眠后屏幕本来就是黑的','一个 1.6 秒的延时；遮罩在一次等待里只加深'],
+  ['卡顿','4 秒后盖 80% 的黑加字','1.5 秒出加载动画、遮罩 62%；4 秒出字、遮罩 86%','慢慢暗下来，不像突然黑屏','用播放器的缓冲状态起算，不等 4 秒'],
   ['故障期间的标题','每轮重试换两次','标题不换；重试时倒计时一行让位','一次故障只说一件事','界面记住当前的故障，S3、S4 不换标题'],
   ['请联系家人的画面','和别的一样','安静图形，不转圈；倒计时不配图形','转圈是在说“等等就好”','按故障种类分两类'],
   ['长时间故障','不变','60、90、120 秒分三步隐去旧画面；10 分钟后调暗、换位','防烧屏；旧新闻不久留','S8、S10 由界面自己计时；S7、S9 不做'],
-  ['开机首帧','黑','标记画在正中接住启动图标，再落到加载指示的位置','图标在正中，加载指示不在','启动窗口用 splash 图标；S2 首帧先画标记'],
+  ['开机首帧','黑','标记画在正中接住启动图标，等启动窗口消失（最多 0.5 秒），再落到加载动画的位置','图标在正中，加载动画不在；启动窗口还盖着时动了也看不见','启动窗口用 splash 图标；S2 首帧先画标记；用启动窗口的退出回调'],
   ['画质切换','300 ms 线性淡出','时长不变，缓动改为 move','更柔和，盖住的总时间没有变长','只换插值器'],
   ['绑定画面','标题 44sp，核对码 64sp，各占一行','标题 54sp；核对码 48sp 与标签同一行；分隔线上有一个小圆点','「请联系家人」应当最醒目；右栏要放得下','新布局；核对码仍是一个 TextView'],
-  ['绑定成功','没有表示','绑定画面淡出，显示一句话直到第一帧，至少 3 秒','让家人知道成了','界面记住“刚绑定成功”；新增一条字符串（可留空）'],
+  ['绑定成功','没有表示','绑定画面淡出，显示一句话直到第一帧，至少 3 秒；用旧密码播放的电视绑定成功时也显示','让家人知道成了','界面记住“刚绑定成功”；新增一条字符串'],
+  ['菜单里的绑定成功','「绑定电视」页只改一行状态','整页换成「✓ 绑定成功」和「继续播放」，一分钟后自动关闭','只改一行，没有人注意得到','页面开着时每 3 秒看一次，电视每 10 秒向服务器问一次'],
+  ['邀请码的写法','照输入的样子提交','输入时自动变成大写，每四位加一个横杠','邀请码是照着抄的，大小写和横杠最容易错','绑定页加一小段脚本，CSP 按哈希放行；没有脚本也能提交'],
   ['长按确认键','没有反馈','屏幕中间偏下一个小圆环，3 秒走满','家人需要知道按对了','暗号输完后才显示；松手立刻移除'],
   ['菜单的底','93% 深色','不透明','盖在二维码和提示上仍会透出影子','只改背景色'],
   ['菜单版式和焦点','一列，按钮宽 520；焦点是琥珀黄色块','两栏，按钮宽 296；焦点是亮底 + 外圈 + 放大','「设为默认桌面」要一屏放下；焦点不能只靠颜色','新布局；按钮用 StateListAnimator'],
+  ['「显示」页（新增）','没有','主菜单第六项。加载动画和文本风格两项设置，各是一行选项方块（图标在上、名称在下），右边是预览；左右在一行里移动，上下在两行和「返回」之间切换','选什么要一眼看得全，选了马上看得到；一列七个按钮太长，也分不出是两项设置','两项设置存在本机，立即生效；一个能横排选项的页面；七个图标'],
+  ['「退出直播桌面」（新增）','没有','主菜单最后一项，只在还没有设为默认桌面时出现','装好以后、设为默认桌面之前，要能回到原来的桌面','查询谁是默认桌面；有序退出不计入崩溃次数'],
+  ['主菜单的按钮','高 56，间隔 10','高 52，间隔 8','七项在默认字号下正好一屏，不用滚动','只有主菜单用这组尺寸'],
   ['菜单说明文字','20sp','22sp','给家人的字不小于 22sp','—'],
   ['「绑定电视」页','二维码出现时按钮下移','读取中留同样大小的空框','「返回」不跳','占位 View'],
   ['手机页面的提示框','红 / 绿','出错：陶土橙描边 + 安静图形；完成：绿底 + 对勾','出错也要平静，又要一眼分得开','绑定页只改模板和 CSS'],
@@ -1484,7 +1700,10 @@ const COPY_NOTES = [
   ['倒计时','N 秒后自动重试','N 秒后再连一次；超过 90 秒显示「大约 N 分钟后再连一次」','“重试”暗示又失败了；不要让人看着 300 往下数','长者版字符串；分钟的那一句每分钟才更新'],
   ['S10 标题','正在恢复，请稍等','正在恢复，请稍等…','与 S9 统一','—'],
   ['S11 标题','电视还没有绑定⏎请联系家人','电视还没设置好⏎请联系家人','老人不懂“绑定”','长者版字符串'],
-  ['绑定成功（新增）','（没有）','绑定好了，马上开始播放；长者版「设置好了，马上开始播放」','今天没有任何表示','新增字符串；留空则不显示'],
+  ['绑定成功（新增）','（没有）','绑定好了，马上开始播放；长者版「设置好了，马上开始播放」','今天没有任何表示','新增字符串'],
+  ['菜单里的绑定成功（新增）','（没有）','✓ 绑定成功⏎这台电视可以直接播放了，不用再做别的。⏎⏎按确认键继续播放；不按的话，一分钟后自动回到播放画面。','告诉家人不用再做什么，也不用急着按','新增两条字符串'],
+  ['主菜单（新增）','（没有）','显示；退出直播桌面','两个新的入口','新增字符串'],
+  ['「显示」页（新增）','（没有）','组名「加载动画」「文本风格」；选项「月行」「潮线」「盈亏」「随机」「默认」「长者」；预览框里的「预览」','组名说了是哪项设置，选项只写名字，两个字放得进方块','新增字符串；不再需要「加载动画：月行」这样带前缀的写法'],
   ['请联系家人的画面','只有标题','像 S10 那样加一行给家人看的小字，写具体原因','标题可以说得更白，家人仍然知道是什么问题','每种故障一条新字符串'],
   ['「设为默认桌面」的说明','五句都在电视上','最后两句排查提示挪到手机页面','电视上只留三步，整页更松','两处字符串调整'],
   ['手机页面的确认（新增）','浏览器确认框的按钮','确定 / 取消','页面内确认需要两个按钮','新增字符串']
@@ -1499,14 +1718,19 @@ function promptRows(){ const L=TOKENS.layout, rows=[];
 function bindBoxes(fs){ const B=TOKENS.bind, t=titleH(2,fs), c=lineH(48,fs), h=3*lineH(22,fs), total=t+2*B.ruleGap+B.rule+c+B.helpGap+h, y0=rd(B.colTop+(B.colH-total)/2);
   const yr=y0+t+B.ruleGap, yc=yr+B.rule+B.ruleGap, yh=yc+c+B.helpGap;
   return [['二维码',B.qrX,B.qrY,B.qr,B.qr],['标题（两行）',B.colX,y0,B.colW,t],['分隔线',B.colX,yr,B.colW,B.rule],['标签 + 核对码',B.colX,yc,B.colW,c],['说明（三行）',B.colX,yh,B.colW,h]]; }
-function menuBoxes(page,fs){ const U=TOKENS.menu, th=lineH(34,fs), bh=Math.max(U.btnMinH,rd(24*fs*1.4)+16), n=page==='home'?3:6; let y=U.padY; const out=[['标题',U.padX,y,U.colW,th]]; y+=th+U.titleGap;
+function menuBoxes(page,fs){ const U=TOKENS.menu, D=COPY.menu.display, th=lineH(34,fs), dense=page==='main', wide=page==='display', bh=Math.max(dense?U.denseMinH:U.btnMinH,rd(24*fs*1.4)+16), gap=dense?U.denseGap:U.btnGap, n=page==='home'?3:wide?1:8;
+  let y=U.padY; const out=[['标题',U.padX,y,wide?U.wideColW:U.colW,th]]; y+=th+U.titleGap;
   if(page==='home'){ out.push(['二维码',U.padX,y,U.qr,U.qr]); y+=U.qr+U.titleGap; }
-  for(let i=0;i<n;i++){ out.push(['按钮 '+(i+1),U.padX,y,U.colW,bh]); y+=bh+U.btnGap; }
+  if(wide){ const lh=lineH(22,fs), tile=U.tilePad[0]+U.tileIcon+U.tileLabelGap+rd(24*fs*1.4)+U.tilePad[2], y0=y;      /* Two groups: a label, then a row of tiles; the preview is as high as both */
+    [[D.loader,Object.values(D.loaders)],[D.copy,Object.values(D.copies)]].forEach(([name,opts])=>{ out.push(['组名「'+name+'」',U.padX,y,U.wideColW,lh]); y+=lh+U.labelGap;
+      opts.forEach((o,i)=>out.push([o,U.padX+i*(U.tileW+U.tileGap),y,U.tileW,tile])); y+=tile+U.groupGap; });
+    out.push(['预览框',U.padX+U.wideColW+U.gap,y0,U.previewW,y-U.groupGap-y0]); }
+  for(let i=0;i<n;i++){ out.push([wide?'「返回」':'按钮 '+(i+1)+(i===7?'（只在还没有设为默认桌面时）':''),U.padX,y,U.colW,bh]); y+=bh+gap; }
   if(page==='home') out.push(['右栏：说明、地址行、状态',U.padX+U.colW+U.gap,U.padY+4,U.textW,435]);
   return out; }
 function diagram(boxes,note){ return `<svg viewBox="0 0 960 540" role="img" aria-label="${note}" style="display:block;width:100%;max-width:760px;background:#141413;border:1px solid #2b2a28;border-radius:6px;margin:8px 0">
   <rect x="48" y="27" width="864" height="486" fill="none" stroke="#6A9BCC" stroke-opacity=".6" stroke-dasharray="6 6"/>`+
-  boxes.map(([n,x,y,w,h])=>`<rect x="${x}" y="${y}" width="${w}" height="${Math.max(h,2)}" fill="#FAF9F5" fill-opacity=".07" stroke="#B0AEA5"/><text x="${x+6}" y="${y+(h<24?-6:18)}" fill="#E8E6DC" font-size="13">${n}　${x},${y}　${w}×${h}</text>`).join('')+`</svg>`; }
+  boxes.map(([n,x,y,w,h])=>`<rect x="${x}" y="${y}" width="${w}" height="${Math.max(h,2)}" fill="#FAF9F5" fill-opacity=".07" stroke="#B0AEA5"/><text x="${x+6}" y="${y+(h<24?-6:18)}" fill="#E8E6DC" font-size="13">${w<180?n:n+'　'+x+','+y+'　'+w+'×'+h}</text>`).join('')+`</svg>`; }
 const boxTable=b=>tbl(['元素','x','y','宽','高','下边缘'],b.map(([n,x,y,w,h])=>[n,x,y,w,h,y+h]));
 /* Copy everything: all the data. Copy that is a function is written out with placeholders */
 function exportAll(){ const fn=(k,v)=>typeof v==='function'?(()=>{ try{ const r=v('{1}','{2}','{3}'); return typeof r==='string'?r:undefined; }catch(e){ return undefined; } })():v;
@@ -1514,17 +1738,20 @@ function exportAll(){ const fn=(k,v)=>typeof v==='function'?(()=>{ try{ const r=
     copy:{default:COPY, elderOverrides:COPY_ELDER, elderCountdown:'超过 90 秒：大约 {分钟，向上取整} 分钟后再连一次'}, loaders:{recommended:RECOMMENDED, notes:FIG_NOTES, random:'每次新的等待换一个，等待期间不换'},
     figures:FIGURES, longRunShifts:SHIFTS, transitions:TRANSITIONS, changes:CHANGES, copyNotes:COPY_NOTES,
     phone:{colors:PHONE_COLORS, bindCss:PAGE_CSS, bindStates:BIND_STATES.map((b,i)=>({name:b[0],html:bindPage(i)})), homePage:HOME_PAGE, homeStatus:HOME_STATUS, homeRules:HOME_RULES, homeLost:HOME_LOST, homeAsk:HOME_ASK},
-    brand:{iconBackground:'#141413', bannerText:BANNER_TEXT}, layout:{prompt:promptRows(), bind:{1:bindBoxes(1),1.3:bindBoxes(1.3)}, menuMain:{1:menuBoxes('main',1),1.3:menuBoxes('main',1.3)}, menuHome:{1:menuBoxes('home',1),1.3:menuBoxes('home',1.3)}}},fn,1); }
+    brand:{iconBackground:'#141413', bannerText:BANNER_TEXT}, layout:{prompt:promptRows(), bind:{1:bindBoxes(1),1.3:bindBoxes(1.3)}, menuMain:{1:menuBoxes('main',1),1.3:menuBoxes('main',1.3)}, menuHome:{1:menuBoxes('home',1),1.3:menuBoxes('home',1.3)}, menuDisplay:{1:menuBoxes('display',1),1.3:menuBoxes('display',1.3)}},
+    display:{settings:{loader:['orbit','tide','phase','random'],copy:['default','elder']}, defaults:{loader:RECOMMENDED,copy:'default'}, tileIcons:TILE_ICONS,
+      focus:'进入页面：加载动画里选中的一项。左右：行内移动，不绕回。上下：加载动画一行、文本风格一行、返回；进入一行时落在该行选中的一项', sample:{default:COPY.fail.server.title, elder:COPY_MERGED.fail.server.title}}},fn,1); }
 /* ═════ 10. Controls and start-up ═════ */
 const mountFig=(host,key)=>{ host.innerHTML=FIGURES[key]; let first=null; host.querySelectorAll('[id]').forEach(n=>{ first=first||n; n.removeAttribute('id'); }); return first; };
 const press=(sel,fn)=>document.querySelectorAll(sel).forEach(b=>b.setAttribute('aria-pressed',String(!!fn(b))));
 function save(){} /* Every switch calls this; nothing is stored */
 
+/* The two settings of the page for the display. The switches of the panel and the tiles on the television set the same values */
 function setVariant(id){ UI.random=id==='random';
   if(!UI.random){ UI.variant=VARIANT_IDS.includes(id)?id:RECOMMENDED; LOADER.setVariant(UI.variant); }
-  press('#variants button',b=>b.dataset.v===(UI.random?'random':UI.variant)); save(); }
+  press('#variants button',b=>b.dataset.v===(UI.random?'random':UI.variant)); MENU.refresh(); save(); }
 function setCopy(v){ UI.copy=v==='elder'?'elder':'default'; TXT=UI.copy==='elder'?COPY_MERGED:COPY; press('#copies button',b=>b.dataset.copy===UI.copy);
-  fillBind(); if(MENU.open) MENU.render(MENU.focus); save(); }
+  fillBind(); MENU.refresh(true); save(); }
 function setStory(id){ RUN.story=STORIES.find(x=>x.id===id)||STORIES[0]; const free=!!RUN.story.free;
   press('#stories button',b=>b.dataset.story===RUN.story.id); $('#panelDemo').classList.toggle('free',free); $('#guide').hidden=!free; $('#openMenu').hidden=!free; guide.k=null;
   $('#steps').innerHTML=RUN.story.steps.map(x=>`<div><span>${x[0]}</span><span>${x[1]} 秒</span></div>`).join('');
@@ -1551,10 +1778,10 @@ function start(saved){
   Object.entries({'--tv-bg':col('bg'),'--tv-ink':col('ink'),'--tv-ink2':col('ink2'),'--tv-ink3':col('ink3'),'--tv-safe-x':L.safeX+'px','--tv-title-bottom':L.titleBottom+'px',
     '--tv-fig-x':L.figX+'px','--tv-fig-y':L.figY+'px','--tv-detail-top':L.detailTop+'px','--tv-title-size':sz('title'),'--tv-body-size':sz('body'),'--tv-hint-size':sz('hint'),'--btn-ms':M['btn.focus'].dur+'ms','--press-ms':M['btn.press'].dur+'ms'}).forEach(([k,v])=>r.setProperty(k,v));
   LOADER=new Loader($('#figLoader'),RECOMMENDED); mountFig($('#figQuiet'),'quiet'); DOT.el=mountFig($('#figDot'),'dot'); mountFig($('#handoff'),'mark'); mountFig($('#brandMark'),'mark');
-  $('#variants').innerHTML=VARIANT_IDS.map(id=>`<button class="chip" data-v="${id}" aria-pressed="false">${VARIANTS[id].name} · ${VARIANTS[id].tip}${id===RECOMMENDED?'（推荐）':''}</button>`).join('')+'<button class="chip" data-v="random" aria-pressed="false">随机 · 每次等待换一个</button>';
+  $('#variants').innerHTML=VARIANT_IDS.map(id=>`<button class="chip" data-v="${id}" aria-pressed="false">${VARIANTS[id].name} · ${VARIANTS[id].tip}${id===RECOMMENDED?'（默认）':''}</button>`).join('')+'<button class="chip" data-v="random" aria-pressed="false">随机 · 每次等待换一个</button>';
   let grp=''; $('#list').innerHTML=GALLERY.map(id=>STATES.find(s=>s.id===id)).map(s=>{ const g=s.group||'提示', h=g!==grp?`<h3>${grp=g}</h3>`:'';
     return h+`<button data-id="${s.id}" aria-pressed="false"><small>${s.id.split('·')[0]}</small>${s.name}</button>`; }).join('');
-  $('#stories').innerHTML=STORIES.map((x,i)=>`<button class="chip" data-story="${x.id}" aria-pressed="false">${'一二三四五'[i]}　${x.name}</button>`).join('');
+  $('#stories').innerHTML=STORIES.map((x,i)=>`<button class="chip" data-story="${x.id}" aria-pressed="false">${'一二三四五六'[i]}　${x.name}</button>`).join('');
   drawQr($('#bindQr'),3); fillBind(); HOLD.el=$('#hold'); HOLD.el.innerHTML=FIGURES.hold; HOLD.arc=HOLD.el.querySelector('#hold-arc'); HOLD.el.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));
   CLK.hooks.push(()=>{ if(CUR.bind) $('#bindDot').style.opacity=OFF?1:sample(M['loop.bind'].kf.alpha,CLK.t/M['loop.bind'].dur).toFixed(3); });
   CLK.hooks.push(()=>{ const n=8-Math.floor(CLK.t/1000%8); SPEC_LOADERS.forEach(l=>{ if(l.preview==='count') l.setCount(n,true); });

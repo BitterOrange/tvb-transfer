@@ -98,7 +98,7 @@
 | `issue-renew-cert.ps1` / `issue-renew-cert.sh` | 旧的续期方式（外部 lego + 计划任务），保留用于删除旧任务和备用 |
 | `deploy/systemd/tvb-transfer-renew.{service,timer}` | Linux 续期 timer 模板（由 `.sh --mode schedule` 渲染） |
 | `android/` | Google TV 桌面客户端"直播桌面"（Kotlin + Media3），结构见 [android/README.md](android/README.md)；不进入 Go 发布包 |
-| `android/design/` | 界面和动效的规格：浏览器里可以操作的原型 `index.html`，说明及 app 与原型的差异 `DESIGN.md`，电视横幅的生成工具 `Banner.java`；已在 app 和两个手机页面中实现，不进入任何构建 |
+| `android/design/` | 界面和动效的规格：浏览器里可以操作的原型 `index.html`，说明及 app 与原型的差异 `DESIGN.md`，电视横幅的生成工具 `Banner.java`；已在 app 和两个手机页面中实现（维护页「显示」的新版式除外），不进入任何构建 |
 | `.github/workflows/ci.yml` | PR 与 `main` 的检查、测试和构建；同时被发版流程复用 |
 | `.github/workflows/release.yml` | 在 `main` 上手动运行并填写版本号：签名 TV app 和校验值列表，创建 `vX.Y.Z` 标签，把服务端发布到 GitHub Release；TV app 加密后只作为运行产物保留 14 天 |
 | `.github/workflows/emulator.yml`、`android/e2e/` | 在带硬件加速的 Google TV 模拟器上，用真实服务端和合成测试流做 TV app 端到端测试 |
@@ -217,7 +217,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 
 > **状态：代码已实现（`android/`，应用名"直播桌面 Live Launcher"，包名 `io.github.bitterorange.livelauncher`），绑定登录和新界面已在 Google TV 模拟器（Android 14）上通过全部五组测试（home、recovery、quality、wireless、soak）。等待真机验收。** 部署步骤和真机检查表见 README"Google TV 桌面客户端（直播桌面）"，构建、签名和代码结构见 [android/README.md](android/README.md)。
 
-界面和动效按 `android/design/` 的规格实现（见 [android/design/DESIGN.md](android/design/DESIGN.md)，其中列出了 app 有意与原型不同的地方）。改动提示画面、绑定画面、维护菜单或两个手机页面时以它为准，并保持原型里的文案与 `strings.xml`、`strings_elder.xml`、`bind.html`、`phone_page.html` 一致；新的差异写进 DESIGN.md 的表。
+界面和动效按 `android/design/` 的规格实现（见 [android/design/DESIGN.md](android/design/DESIGN.md)，其中列出了 app 有意与原型不同的地方）。改动提示画面、绑定画面、维护菜单或两个手机页面时以它为准，并保持原型里的文案与 `strings.xml`、`strings_elder.xml`、`bind.html`、`phone_page.html` 一致；新的差异写进 DESIGN.md 的表。原型里维护页「显示」的新版式（加载动画和文本风格各是一行选项方块）还没有实现到 app，两边现在的样子和实现时要一起改的地方也列在 DESIGN.md 里。
 
 界面必须保持的规则：
 
