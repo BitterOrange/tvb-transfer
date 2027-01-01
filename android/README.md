@@ -83,22 +83,28 @@ Windows PowerShell：
 
 ## 界面设计
 
-[design/](design/) 是界面和动效的重新设计：一个可以在浏览器里操作的原型 [design/index.html](design/index.html)，说明见 [design/DESIGN.md](design/DESIGN.md)。它是设计稿，**还没有实现**，下面的代码仍是旧界面；它不进入 Gradle 构建。
+[design/](design/) 是界面和动效的规格：一个可以在浏览器里操作的原型 [design/index.html](design/index.html)，说明和 app 与原型的差异见 [design/DESIGN.md](design/DESIGN.md)。它不进入 Gradle 构建。
+
+标记（一轮月亮和一条潮线）在几个资源里各画了一次：应用图标 `ic_launcher_foreground.xml`、单色图标和通知图标 `ic_stat_mark.xml`、启动窗口 `splash_mark.xml`、第一帧 `figure_mark.xml`，以及电视横幅 `banner.xml`。修改时要一起改，`BrandTest` 检查启动窗口与第一帧完全重合。横幅由 [design/Banner.java](design/Banner.java) 生成，不要手改；运行方法写在该文件开头。
 
 ## 代码结构
 
 | 位置（`app/src/main/java/.../livelauncher/`） | 职责 |
 | --- | --- |
-| `MainActivity.kt` | 桌面界面：视频、大字提示、按键策略、返回键、Home、安全模式 |
+| `MainActivity.kt` | 桌面界面：视频、按键策略、返回键、Home、安全模式；把播放状态交给提示层 |
 | `App.kt` | 进程级对象，按需创建，安全模式下不碰 Keystore、网络和播放器 |
 | `config/` | 只读取 1.3.0 及更早版本保存的地址和密码、adb 状态查询 `ProvisionProvider` |
 | `device/` | `DeviceKey`：Android Keystore 中的设备密钥、设备编号和核对码；`DeviceSession`：用签名换取短期令牌并续期 |
 | `network/` | 只向指定的服务器附加登录信息（令牌或旧密码）；`AuthGate` 是 401/429 的统一等待闸门 |
 | `player/` | 唯一的播放器与恢复控制器（也决定用令牌、旧密码还是显示绑定画面）、错误分类、重试间隔、音轨选择、每种分辨率使用新解码器的 `VideoRenderers` |
 | `adb/` | 与本机无线调试配对和通信的最小实现（SPAKE2、TLS、adb 协议、端口发现），只连接 `127.0.0.1` |
-| `home/` | "设为默认桌面"：临时手机页面 `PhonePage`、流程 `HomeSetup`、固定命令与失败恢复 `HomeSwitch`、保持页面可用的前台服务 |
-| `recovery/` | 崩溃记录、崩溃循环检测（安全模式）、小型状态存储 |
-| `ui/` | 隐藏按键序列、维护页、绑定画面的二维码 `BindingCard`、切换清晰度时的淡入过渡 `QualityFade` |
+| `home/` | "设为默认桌面"：临时手机页面 `PhonePage`、流程 `HomeSetup`、固定命令与失败恢复 `HomeSwitch`、保持页面可用的前台服务；`DefaultHome` 判断本 app 是否为默认桌面。页面原文是 `res/raw/phone_page.html` |
+| `recovery/` | 崩溃记录、崩溃循环检测（安全模式）、小型状态存储（包括加载动画和文字版本的选择） |
+| `ui/` 提示层 | `PromptModel` 决定显示什么、何时显示（不依赖 Android，只有信号和毫秒）；`PromptLayer`、`PromptLine` 负责画出来；`Copy` 选择默认版或长者版的文字（`strings.xml`、`strings_elder.xml`）；`Motion` 是动效表 |
+| `ui/` 绑定画面 | `BindingScreen`、二维码 `BindingCard` |
+| `ui/` 维护页 | 隐藏按键序列 `HiddenSequence`、各页内容 `MaintenancePanel`、两栏框架与滚动 `MenuView`、`MenuButton`、带小加载动画的状态行 `StatusRow`、诊断文字 `Diagnostics` |
+| `ui/` 视频 | 切换清晰度时的淡入过渡 `QualityFade` |
+| `ui/figure/` | 自绘的图形：三种加载动画（`Loader` 是形状，`LoaderModel` 是时间，`LoaderView` 负责绘制）、圆点 `DotView`、长按圆环 `HoldRingView`、`MiniLoaderView`，共用 `FigureView` 和 `Easing` |
 
 修改时注意：
 
@@ -107,4 +113,5 @@ Windows PowerShell：
 - 日志、诊断页和崩溃记录只写类名与错误码，不写令牌、公钥和随机数；异常消息和 URL 可能带签名地址。release 版关闭 Media3 自身的日志，debug 版保留，其中会出现服务器地址。
 - 主 Activity 必须导出，因此忽略所有 Intent extras。`ProvisionProvider`（要求 `android.permission.DUMP`）只能查询，不接受写入。
 - 只有在有人配对并在手机页面上确认后，才能停用原生桌面，绝不自动执行。发给 adb 的命令全部固定写在 `HomeSwitch.kt`，不接受外部输入。
+- 界面的规则见 [AGENTS.md 第 6 节](../AGENTS.md)：一次等待只有一个加载动画，播放时提示层必须完全隐藏，持续的动画只能在 `onDraw` 里画。
 - 依赖版本整组固定在 `gradle/libs.versions.toml`；Media3 的多数接口标为 `@UnstableApi`，升级后要重跑全部测试并复查 `player/`。
