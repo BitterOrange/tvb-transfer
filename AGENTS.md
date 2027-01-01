@@ -215,7 +215,7 @@ go build -trimpath -ldflags="-s -w" -o tvb-transfer .
 
 ## 6. Google TV 桌面（launcher）客户端
 
-> **状态：代码已实现（`android/`，应用名"直播桌面 Live Launcher"，包名 `io.github.bitterorange.livelauncher`），绑定登录已在 Google TV 模拟器（Android 14）上通过全部五组测试（home、recovery、quality、wireless、soak）；之后换上的新界面只通过了单元测试，还没有在模拟器上运行过。等待真机验收。** 部署步骤和真机检查表见 README"Google TV 桌面客户端（直播桌面）"，构建、签名和代码结构见 [android/README.md](android/README.md)。
+> **状态：代码已实现（`android/`，应用名"直播桌面 Live Launcher"，包名 `io.github.bitterorange.livelauncher`），绑定登录和新界面已在 Google TV 模拟器（Android 14）上通过全部五组测试（home、recovery、quality、wireless、soak）。等待真机验收。** 部署步骤和真机检查表见 README"Google TV 桌面客户端（直播桌面）"，构建、签名和代码结构见 [android/README.md](android/README.md)。
 
 界面和动效按 `android/design/` 的规格实现（见 [android/design/DESIGN.md](android/design/DESIGN.md)，其中列出了 app 有意与原型不同的地方）。改动提示画面、绑定画面、维护菜单或两个手机页面时以它为准，并保持原型里的文案与 `strings.xml`、`strings_elder.xml`、`bind.html`、`phone_page.html` 一致；新的差异写进 DESIGN.md 的表。
 
