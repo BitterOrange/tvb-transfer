@@ -420,14 +420,31 @@ def maintenance_page():
     return "opened by the hidden sequence, shows the check code, closed by HOME"
 
 
+def selected():
+    """The options in use, which a screen reader calls selected."""
+    sh("uiautomator dump /data/local/tmp/ui.xml", check=False)
+    source = sh("cat /data/local/tmp/ui.xml; rm -f /data/local/tmp/ui.xml", check=False)
+    try:
+        nodes = ElementTree.fromstring(source.encode()).iter("node")
+    except ElementTree.ParseError:
+        return []
+    return [node.get("text") for node in nodes if node.get("selected") == "true" and node.get("text")]
+
+
+def expect_selected(*wanted, limit=10):
+    start = time.time()
+    while set(wanted) != set(found := selected()):
+        assert time.time() - start < limit, f"selected are {found}, not {wanted}"
+        time.sleep(1)
+
+
 def pick(option, *results):
-    """Chooses on the page of the display, and waits for what has to be there then."""
-    # Only keys postpone the closing of the page. Nothing lies to the left. The
-    # first key after a tap is used up by leaving the touch mode.
+    """Chooses on the page of the display, and waits until both settings are like this."""
+    # Only keys postpone the closing of the page. The first one after a tap is
+    # used up by leaving the touch mode, the others only move the focus.
     sh("input keyevent 21 21")
-    choose(f"(✓ )?{option}")
-    for text in results:
-        wait_text(text)
+    choose(option)
+    expect_selected(*results)
 
 
 def preview_of_phases():
@@ -438,7 +455,7 @@ def preview_of_phases():
         # Three steps at a time, because a screenshot may take longer than one.
         time.sleep(max(0, start + 3 * step * i - time.time()))
         frames[3 * i % 8] = screen()
-    parts = [crop(each, 600, 126, 712, 234) for _, each in sorted(frames.items())]
+    parts = [crop(each, 678, 166, 790, 274) for _, each in sorted(frames.items())]
     print_image("home-display-phases", [b"".join(rows) for rows in zip(*parts)])
     return [sum(min(row[i : i + 3]) > 200 for row in part for i in range(0, len(row), 3)) for part in parts]
 
@@ -447,18 +464,30 @@ def display_page():
     default, elder = "服务器暂时没有信号", "节目信号暂时断了"
     open_maintenance()
     choose("显示")
-    wait_text("✓ 加载动画：月行")
-    pick("加载动画：盈亏", "✓ 加载动画：盈亏")
+    wait_text("预览")
+    expect_selected("月行", "默认")
+    # With the remote control: along the first row, and down to the option in use.
+    # The first key after the tap only leaves the touch mode.
+    sh("input keyevent 22 22 22")
+    time.sleep(1)
+    assert focused() == ["盈亏"], f"the focus is on {focused()}"
+    sh("input keyevent 20")
+    time.sleep(1)
+    assert focused() == ["默认"], f"the focus is on {focused()}"
+    expect_selected("月行", "默认")
+    pick("盈亏", "盈亏", "默认")
     shot("home-display-phase")
     lit = preview_of_phases()
     assert max(lit) > 2 * min(lit) > 0, f"the moon does not wax and wane: {lit} lit pixels"
-    pick("加载动画：潮线", "✓ 加载动画：潮线")
+    pick("潮线", "潮线", "默认")
     shot("home-display-tide")
-    pick("加载动画：每次随机", "✓ 加载动画：每次随机")
-    pick("文字：长者版", "✓ 文字：长者版", elder)
+    pick("随机", "随机", "默认")
+    pick("长者", "随机", "长者")
+    wait_text(elder)
     shot("home-display-elder")
-    pick("文字：默认版", "✓ 文字：默认版", default)
-    pick("加载动画：月行", "✓ 加载动画：月行")
+    pick("默认", "随机", "默认")
+    wait_text(default)
+    pick("月行", "月行", "默认")
     sh("input keyevent 3")
     wait_playing(20)
     return f"every choice works at once, {lit} lit pixels in one period of the moon"

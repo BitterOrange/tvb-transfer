@@ -7,17 +7,21 @@ import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.view.children
+import androidx.core.view.updateLayoutParams
+import androidx.core.view.updatePadding
 import io.github.bitterorange.livelauncher.R
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * The frame of the maintenance pages: title, picture and buttons on the left,
- * text on the right. Both scroll together, by the rules of this class alone. It
+ * text on the right. One page has rows of options above its button, and an
+ * example of them on the right. Both scroll together, by the rules of this class alone. It
  * can be used from the moment it opens, whatever still moves.
  */
 class MenuView(context: Context, attrs: AttributeSet?) : ScrollView(context, attrs) {
@@ -43,7 +47,10 @@ class MenuView(context: Context, attrs: AttributeSet?) : ScrollView(context, att
     var isOpen = false
         private set
 
-    val buttons: List<MenuButton> get() = column.children.filterIsInstance<MenuButton>().toList()
+    /** What UP and DOWN go through. Only options stand side by side. */
+    private val rows = ArrayList<List<MenuButton>>()
+
+    val buttons: List<MenuButton> get() = rows.flatten()
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -69,19 +76,25 @@ class MenuView(context: Context, attrs: AttributeSet?) : ScrollView(context, att
         scrolling?.cancel()
         column.removeAllViews()
         words.removeAllViews()
+        rows.clear()
         picture = null
         placed = false
         scrollTo(0, 0)
     }
 
-    /** Starts an empty page. [dense]: for seven buttons, which then just fit on the screen. */
-    fun turnTo(title: Int, animated: Boolean, dense: Boolean) {
+    /**
+     * Starts an empty page. [dense]: for seven buttons, which then just fit on the
+     * screen. [wide]: for [addOptions].
+     */
+    fun turnTo(title: Int, animated: Boolean, dense: Boolean, wide: Boolean) {
         clear()
-        gap = dp(if (dense) 8 else 10)
+        gap = dp(if (dense) 8 else if (wide) 16 else 10)
+        column.updateLayoutParams { width = dp(if (wide) 452 else BUTTON_WIDTH) }
+        words.updatePadding(top = if (wide) 0 else dp(4))
         buttonHeight = dp(if (dense) 52 else 56)
         val heading = TextView(context, null, 0, R.style.Words_Heading)
         heading.setText(title)
-        column.addView(heading, rows(below = dp(14)))
+        column.addView(heading, below(dp(14)))
         val fades = animated && animationsEnabled()
         if (fades) page.alpha = .3f
         page.fade(1f, Motion.MENU_PAGE, fades)
@@ -96,39 +109,81 @@ class MenuView(context: Context, attrs: AttributeSet?) : ScrollView(context, att
 
     fun addButton(text: String, action: () -> Unit): MenuButton {
         val button = MenuButton(context, animationsEnabled)
-        button.text = text
         button.minHeight = buttonHeight
-        button.setOnClickListener { if (isOpen) action() }
-        button.setOnFocusChangeListener { _, focused -> if (focused && placed) reveal(button, animationsEnabled()) }
-        column.addView(button, rows(above = if (buttons.isEmpty()) 0 else gap))
+        prepare(button, text, action)
+        val above = if (rows.isEmpty()) 0 else gap
+        rows += listOf(button)
+        column.addView(button, LinearLayout.LayoutParams(dp(BUTTON_WIDTH), WRAP_CONTENT).apply { topMargin = above })
         return button
     }
 
-    /** UP and DOWN move the focus. At the ends they scroll, which is how a long text is read. */
-    fun onArrow(keyCode: Int) {
-        val all = buttons
-        val at = all.indexOfFirst { it.isFocused }
-        // Another key takes back an OK that is still held down.
-        all.getOrNull(at)?.isPressed = false
-        val step = when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP -> -1
-            KeyEvent.KEYCODE_DPAD_DOWN -> 1
-            else -> return
+    /** An option for [addOptions]. */
+    fun newTile(icon: TileIcon, text: String, action: () -> Unit) =
+        MenuTile(context, animationsEnabled, icon).also { prepare(it, text, action) }
+
+    private fun prepare(button: MenuButton, text: String, action: () -> Unit) {
+        button.text = text
+        button.setOnClickListener { if (isOpen) action() }
+        button.setOnFocusChangeListener { _, focused -> if (focused && placed) reveal(button, animationsEnabled()) }
+    }
+
+    /** Settings below the title, each with its name above a row of options, and on the right an [example] as high as all of them. */
+    fun addOptions(settings: List<Pair<String, List<MenuTile>>>, example: View) {
+        val block = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
         }
-        val next = all.getOrNull(at + step)
-        if (next != null) next.requestFocus() else scrollBy(step * dp(160))
+        for ((name, tiles) in settings) {
+            val label = TextView(context, null, 0, R.style.Words_Small)
+            label.text = name
+            block.addView(label, below(dp(6)).apply { topMargin = if (block.childCount == 0) 0 else gap })
+            val row = LinearLayout(context).apply { clipChildren = false }
+            for (tile in tiles) {
+                row.addView(tile, LinearLayout.LayoutParams(dp(104), WRAP_CONTENT).apply { marginStart = if (tile === tiles.first()) 0 else dp(12) })
+            }
+            block.addView(row)
+            rows += tiles
+        }
+        column.addView(block, below(0))
+        val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        column.measure(MeasureSpec.makeMeasureSpec(column.layoutParams.width, MeasureSpec.EXACTLY), any)
+        words.addView(example, LinearLayout.LayoutParams(MATCH_PARENT, block.measuredHeight).apply { topMargin = column.measuredHeight - block.measuredHeight })
+    }
+
+    /**
+     * UP and DOWN go from row to row, and always to the option in use, so that
+     * passing through changes nothing. At the ends they scroll, which is how a
+     * long text is read. LEFT and RIGHT stay in the row.
+     */
+    fun onArrow(keyCode: Int) {
+        val at = rows.indexOfFirst { row -> row.any { it.isFocused } }
+        val row = rows.getOrNull(at).orEmpty()
+        val place = row.indexOfFirst { it.isFocused }
+        // Another key takes back an OK that is still held down.
+        row.getOrNull(place)?.isPressed = false
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> turn(at, -1)
+            KeyEvent.KEYCODE_DPAD_DOWN -> turn(at, 1)
+            KeyEvent.KEYCODE_DPAD_LEFT -> row.getOrNull(place - 1)?.requestFocus()
+            KeyEvent.KEYCODE_DPAD_RIGHT -> row.getOrNull(place + 1)?.requestFocus()
+        }
+    }
+
+    private fun turn(at: Int, step: Int) {
+        val next = rows.getOrNull(at + step) ?: return scrollBy(step * dp(160))
+        (next.find { it.chosen } ?: next.first()).requestFocus()
     }
 
     private fun scrollBy(distance: Int) = scroll(aim() + distance, animationsEnabled())
 
-    /** The title belongs to the first button. All others keep a distance from the edges. */
+    /** The title belongs to the first row. All others keep a distance from the edges. */
     private fun reveal(button: View, animated: Boolean) {
-        val top = column.top + button.top
+        val top = Rect().also { offsetDescendantRectToMyCoords(button, it) }.top
         val edge = dp(32)
         val low = top + button.height + edge - height
         val high = top - edge
         val aim = aim()
-        scroll(if (button === buttons.first()) 0 else if (low > aim) low else if (high < aim) high else aim, animated)
+        scroll(if (button in rows.first()) 0 else if (low > aim) low else if (high < aim) high else aim, animated)
     }
 
     /** Where a movement that is under way will end. */
@@ -157,9 +212,11 @@ class MenuView(context: Context, attrs: AttributeSet?) : ScrollView(context, att
     /** The platform would jump to every button that gets the focus. */
     override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect) = 0
 
-    private fun rows(above: Int = 0, below: Int = 0) =
-        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            .apply { setMargins(0, above, 0, below) }
+    private fun below(distance: Int) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = distance }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+
+    private companion object {
+        const val BUTTON_WIDTH = 296
+    }
 }

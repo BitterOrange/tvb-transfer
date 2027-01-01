@@ -200,6 +200,8 @@ class MainActivity : ComponentActivity() {
     /** What is below the menu changes at once, before anybody sees it. */
     fun onWordingChanged() = reconsider.run()
 
+    fun onLoaderChosen() = promptLayer.onLoaderChosen()
+
     /** Restarts the idle timer of the maintenance pages. */
     fun onMaintenanceActivity() {
         lastMaintenanceUse = SystemClock.elapsedRealtime()

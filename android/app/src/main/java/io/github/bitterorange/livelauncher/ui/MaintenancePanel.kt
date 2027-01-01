@@ -3,9 +3,12 @@ package io.github.bitterorange.livelauncher.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.text.LineBreaker
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -73,11 +76,11 @@ class MaintenancePanel(private val activity: MainActivity, private val menu: Men
 
     fun onArrow(keyCode: Int) = menu.onArrow(keyCode)
 
-    private fun begin(next: Page, title: Int, dense: Boolean = false) {
+    private fun begin(next: Page, title: Int, dense: Boolean = false, wide: Boolean = false) {
         val turned = next != page
         page = next
         visit++
-        menu.turnTo(title, turned, dense)
+        menu.turnTo(title, turned, dense, wide)
         activity.onMaintenanceActivity()
     }
 
@@ -233,44 +236,78 @@ class MaintenancePanel(private val activity: MainActivity, private val menu: Men
         chosen.requestFocus()
     }
 
+    /** Two settings, each a row of options. What is chosen shows at once, here and below the menu. */
     private fun showDisplay() {
-        begin(Page.DISPLAY, R.string.maintenance_display, dense = true)
+        begin(Page.DISPLAY, R.string.maintenance_display, wide = true)
         val preview = LoaderView(activity)
         preview.animationsEnabled = app::animationsEnabled
+        preview.loader = app.state.loader.loader ?: Loader.entries.random()
+        preview.loop()
         val sample = TextView(activity, null, 0, R.style.Words_Detail)
-        val show = {
-            preview.loader = app.state.loader.loader ?: Loader.ORBIT
-            preview.loop()
-            sample.text = copy.text(R.string.failure_server)
-        }
-        show()
-        menu.words.addView(
-            preview,
-            LinearLayout.LayoutParams(dp(96), dp(96)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                setMargins(0, dp(96), 0, dp(20))
-            },
-        )
-        menu.words.addView(sample)
-        val loader = choices(LoaderChoice.entries, { activity.getString(name(it)) }, { app.state.loader }) {
+        sample.maxLines = 2
+        sample.breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
+        val say = { sample.text = copy.text(R.string.failure_server) }
+        say()
+        val loaders = tiles(LoaderChoice.entries, ::look, { app.state.loader }) {
             app.state.loader = it
-            show()
+            // A random one is another one each time, as in a new wait.
+            preview.loader = it.next(preview.loader)
+            activity.onLoaderChosen()
         }
-        val wordings = listOf(false to R.string.display_copy_default, true to R.string.display_copy_elder)
-        choices(wordings, { activity.getString(it.second) }, { wordings.first { it.first == app.state.elderCopy } }) {
-            app.state.elderCopy = it.first
-            show()
+        val wordings = tiles(listOf(false, true), ::wording, { app.state.elderCopy }) {
+            app.state.elderCopy = it
+            say()
             activity.onWordingChanged()
         }
+        menu.addOptions(
+            listOf(
+                activity.getString(R.string.display_loader) to loaders,
+                activity.getString(R.string.display_copy) to wordings,
+            ),
+            example(preview, sample),
+        )
         backButton()
-        loader.requestFocus()
+        loaders.single { it.chosen }.requestFocus()
     }
 
-    private fun name(choice: LoaderChoice) = when (choice) {
-        LoaderChoice.ORBIT -> R.string.display_loader_orbit
-        LoaderChoice.TIDE -> R.string.display_loader_tide
-        LoaderChoice.PHASE -> R.string.display_loader_phase
-        LoaderChoice.RANDOM -> R.string.display_loader_random
+    /** Framed and named, because the sentence would be bad news if it were meant. */
+    private fun example(loader: View, sample: View) = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setBackgroundResource(R.drawable.preview_frame)
+        setPadding(dp(18), dp(10), dp(18), dp(16))
+        val name = TextView(activity, null, 0, R.style.Words_Small)
+        name.setText(R.string.display_preview)
+        addView(name, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(View(activity), LinearLayout.LayoutParams(0, 0, 1f))
+        addView(loader, LinearLayout.LayoutParams(dp(96), dp(96)).apply { bottomMargin = dp(10) })
+        addView(sample, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(View(activity), LinearLayout.LayoutParams(0, 0, 1f))
+    }
+
+    private fun look(choice: LoaderChoice) = when (choice) {
+        LoaderChoice.ORBIT -> TileIcon.ORBIT to R.string.display_loader_orbit
+        LoaderChoice.TIDE -> TileIcon.TIDE to R.string.display_loader_tide
+        LoaderChoice.PHASE -> TileIcon.PHASE to R.string.display_loader_phase
+        LoaderChoice.RANDOM -> TileIcon.RANDOM to R.string.display_loader_random
+    }
+
+    private fun wording(elder: Boolean) =
+        if (elder) TileIcon.ELDER to R.string.display_copy_elder else TileIcon.DEFAULT to R.string.display_copy_default
+
+    /** One tile for each option. As in [choices], a choice moves the mark and leaves the focus. */
+    private fun <T> tiles(options: List<T>, look: (T) -> Pair<TileIcon, Int>, current: () -> T, choose: (T) -> Unit): List<MenuTile> {
+        val tiles = LinkedHashMap<T, MenuTile>()
+        val mark = { for ((option, tile) in tiles) tile.chosen = option == current() }
+        for (option in options) {
+            val (icon, name) = look(option)
+            tiles[option] = menu.newTile(icon, activity.getString(name)) {
+                choose(option)
+                mark()
+            }
+        }
+        mark()
+        return tiles.values.toList()
     }
 
     private fun showDiagnostics() {

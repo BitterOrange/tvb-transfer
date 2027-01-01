@@ -31,7 +31,7 @@ import kotlin.random.Random
 
 /** The numbers come from the prototype in android/design. */
 class LoaderModelTest {
-    private fun model(loader: Loader = Loader.ORBIT) = LoaderModel().apply { use(loader) }
+    private fun model(loader: Loader = Loader.ORBIT) = LoaderModel().apply { use(loader, 0) }
 
     private fun LoaderModel.at(now: Long) = shape(now, animated = true)
 
@@ -487,7 +487,10 @@ class FigureTest {
         view.loop()
         view.loader = Loader.PHASE // Nothing new, so the movement goes on.
         assertTrue(view.isRunning)
+        now = 4_000
         view.loader = Loader.TIDE
+        assertTrue("goes on with the same wait", view.isRunning)
+        view.rest()
         assertFalse(view.isRunning)
     }
 

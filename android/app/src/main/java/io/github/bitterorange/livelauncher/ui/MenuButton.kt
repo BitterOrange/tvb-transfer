@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
  * its parents must not clip it.
  */
 @SuppressLint("ViewConstructor", "AppCompatCustomView")
-class MenuButton(context: Context, private val animationsEnabled: () -> Boolean) :
+open class MenuButton(context: Context, private val animationsEnabled: () -> Boolean) :
     Button(context, null, 0, R.style.Words_Button) {
 
     /** One property of the look on its way between 0 and 1. */
@@ -47,7 +47,7 @@ class MenuButton(context: Context, private val animationsEnabled: () -> Boolean)
         }
     }
 
-    private val density = resources.displayMetrics.density
+    protected val density = resources.displayMetrics.density
     private val rest = context.getColor(R.color.btn)
     private val light = context.getColor(R.color.btn_focus)
     private val pressed = context.getColor(R.color.btn_press)
@@ -68,19 +68,24 @@ class MenuButton(context: Context, private val animationsEnabled: () -> Boolean)
     private val focus = Level()
     private val press = Level()
 
-    /** What is in use now. The text says so as well. */
+    /** What is in use now. Never shown by the frame alone. */
     var chosen = false
         set(value) {
             field = value
+            isSelected = value // For a screen reader.
             applyLook()
         }
 
     init {
         isFocusable = true
-        val side = (20 * density).roundToInt()
-        // The second part completes the first and the last line, as in styles.xml.
-        setPadding(side, (8 * density + .18f * textSize).roundToInt(), side, (8 * density + .048f * textSize).roundToInt())
+        pad(20, 8, 8)
         applyLook()
+    }
+
+    /** In dp, around whole lines. The part that grows with the text completes the first and the last one, as in styles.xml. */
+    protected fun pad(side: Int, top: Int, bottom: Int) {
+        val edge = (side * density).roundToInt()
+        setPadding(edge, (top * density + .18f * textSize).roundToInt(), edge, (bottom * density + .048f * textSize).roundToInt())
     }
 
     override fun onFocusChanged(focused: Boolean, direction: Int, previous: Rect?) {
