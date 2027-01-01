@@ -50,8 +50,12 @@ func hashPassword(password []byte) (string, error) {
 	}
 	derived := argon2.IDKey(password, salt, passwordIterations, passwordMemory, passwordParallelism, passwordHashBytes)
 	defer clear(derived)
+	return encodePasswordHash(salt, derived), nil
+}
+
+func encodePasswordHash(salt, derived []byte) string {
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, passwordMemory, passwordIterations, passwordParallelism,
-		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(derived)), nil
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(derived))
 }
 
 // Parse before deriving anything: invalid database parameters must never cause

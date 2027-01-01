@@ -3,35 +3,24 @@ package io.github.bitterorange.livelauncher.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
-import android.text.InputType
 import android.view.View
-import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import android.widget.Toast
 import androidx.annotation.OptIn
-import androidx.core.widget.doAfterTextChanged
 import androidx.media3.common.util.UnstableApi
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
 import io.github.bitterorange.livelauncher.App
+import io.github.bitterorange.livelauncher.Binding
 import io.github.bitterorange.livelauncher.BuildConfig
 import io.github.bitterorange.livelauncher.MainActivity
 import io.github.bitterorange.livelauncher.R
-import io.github.bitterorange.livelauncher.config.ConfigException
-import io.github.bitterorange.livelauncher.config.ConfigParser
-import io.github.bitterorange.livelauncher.config.ConfigProblem
-import io.github.bitterorange.livelauncher.config.StoredConfig
-import io.github.bitterorange.livelauncher.config.sameOriginAs
 import io.github.bitterorange.livelauncher.player.AudioPreference
 import io.github.bitterorange.livelauncher.home.HomeSetup
 import io.github.bitterorange.livelauncher.player.AudioTrack
@@ -39,11 +28,11 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /**
- * The hidden pages. Built from plain views and usable without network, account
+ * The hidden pages. Built from plain views and usable without network, binding
  * or player, because this is also the way back into the system settings.
  */
 class MaintenancePanel(private val activity: MainActivity, private val panel: View, private val content: LinearLayout) {
-    private enum class Page { MENU, SERVER, HOME, AUDIO, DIAGNOSTICS }
+    private enum class Page { MENU, BINDING, HOME, AUDIO, DIAGNOSTICS }
 
     private val app get() = activity.application as App
     private var page = Page.MENU
@@ -53,10 +42,10 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
 
     val isOpen: Boolean get() = panel.visibility == View.VISIBLE
 
-    /** Typing a password on a remote and pairing take long; other pages close sooner. */
+    /** Binding and pairing take long; other pages close sooner. */
     val idleLimitMs: Long
         get() = when (page) {
-            Page.SERVER -> 10 * 60_000L
+            Page.BINDING -> 10 * 60_000L
             Page.HOME -> 15 * 60_000L
             else -> 60_000L
         }
@@ -68,7 +57,6 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
 
     fun close() {
         if (!isOpen) return
-        hideKeyboard()
         app.homeSetup?.finishSoon()
         visit++
         content.removeAllViews()
@@ -80,7 +68,6 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
     fun back() = if (page == Page.MENU) activity.closeMaintenance() else showMenu()
 
     private fun begin(next: Page, title: Int) {
-        hideKeyboard()
         page = next
         visit++
         content.removeAllViews()
@@ -92,7 +79,7 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
         begin(Page.MENU, R.string.maintenance_title)
         button(R.string.maintenance_resume) { activity.closeMaintenance() }.requestFocus()
         button(R.string.maintenance_settings) { openSystemSettings() }
-        button(R.string.maintenance_server) { showServer() }
+        button(R.string.maintenance_binding) { showBinding() }
         button(R.string.maintenance_home) { showHome() }
         button(R.string.maintenance_audio) { showAudio() }
         button(R.string.maintenance_diagnostics) { showDiagnostics() }
@@ -107,16 +94,7 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
             label(activity.getString(R.string.home_no_network))
             button(R.string.maintenance_settings) { openSystemSettings() }.requestFocus()
         } else {
-            val code = ImageView(activity)
-            code.setImageBitmap(qrCode(setup.url))
-            code.contentDescription = setup.url
-            val steps = label(activity.getString(R.string.home_scan))
-            content.removeView(steps)
-            steps.setPadding(dp(24), 0, 0, 0)
-            val row = LinearLayout(activity)
-            row.addView(code, LinearLayout.LayoutParams(dp(200), dp(200)))
-            row.addView(steps, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            content.addView(row)
+            content.addView(codeAndText(qrCode(setup.url), setup.url, activity.getString(R.string.home_scan)))
             label(setup.url)
             val message = label(setup.message)
             follow(setup, message, notice)
@@ -140,12 +118,6 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
         }, 1_000)
     }
 
-    private fun qrCode(text: String): Bitmap {
-        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, QR_SIZE, QR_SIZE)
-        val pixels = IntArray(QR_SIZE * QR_SIZE) { if (matrix[it % QR_SIZE, it / QR_SIZE]) Color.BLACK else Color.WHITE }
-        return Bitmap.createBitmap(pixels, QR_SIZE, QR_SIZE, Bitmap.Config.ARGB_8888)
-    }
-
     private fun openSystemSettings(action: String = Settings.ACTION_SETTINGS) {
         try {
             activity.startActivity(Intent(action))
@@ -156,78 +128,50 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
         }
     }
 
-    private fun showServer() {
-        begin(Page.SERVER, R.string.maintenance_server)
-        val url = input(R.string.form_url, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        url.setHint(R.string.form_url_hint)
-        val username = input(
-            R.string.form_username,
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
-        )
-        val password = input(R.string.form_password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        val result = label("")
-        val save = button(R.string.form_save) {}
-        button(R.string.back) { showMenu() }
-        url.requestFocus()
+    private fun showBinding() {
+        begin(Page.BINDING, R.string.maintenance_binding)
+        val waiting = label(activity.getString(R.string.binding_loading))
+        button(R.string.back) { showMenu() }.requestFocus()
+        followBinding(waiting, null)
+    }
 
+    /** Keeps the page true while a phone binds this television. [shown] stands for what [view] says. */
+    private fun followBinding(view: View, shown: Pair<BindingCard?, Binding>?) {
         val current = visit
         app.background.execute {
-            val stored = app.configStore.load()
+            val found = app.bindingCard() to app.binding()
             activity.runOnUiThread {
                 if (visit != current) return@runOnUiThread
-                val known = (stored as? StoredConfig.Ready)?.config
-                val (oldUrl, oldName) = when (stored) {
-                    is StoredConfig.Ready -> stored.config.url.toString() to stored.config.username
-                    is StoredConfig.PasswordLost -> stored.url to stored.username
-                    else -> "" to ""
+                val next = if (found == shown) view else bindingView(found.first, found.second)
+                if (next !== view) {
+                    content.removeView(view)
+                    content.addView(next, 1)
                 }
-                // Do not overwrite what was typed in the meantime.
-                if (url.text.isEmpty()) url.setText(oldUrl)
-                if (username.text.isEmpty()) username.setText(oldName)
-                if (known != null) password.setHint(R.string.form_password_keep_hint)
-            }
-        }
-        save.setOnClickListener {
-            val typedUrl = url.text.toString()
-            val typedName = username.text.toString()
-            val typedPassword = password.text.toString()
-            save.isEnabled = false
-            result.setText(R.string.form_saving)
-            app.background.execute {
-                val message = store(typedUrl, typedName, typedPassword)
-                activity.runOnUiThread {
-                    if (visit != current) return@runOnUiThread
-                    save.isEnabled = true
-                    result.text = message ?: activity.getString(R.string.form_saved)
-                    if (message == null) activity.closeMaintenance()
-                }
+                repeatBinding(next, found)
             }
         }
     }
 
-    /** Returns an explanation, or null after saving. */
-    private fun store(url: String, username: String, typedPassword: String): String? = try {
-        val password = typedPassword.ifEmpty {
-            // An old password may only be reused for the server and account it belongs to.
-            val known = (app.configStore.load() as? StoredConfig.Ready)?.config
-            val same = known != null && known.url.sameOriginAs(ConfigParser.parseUrl(url)) && known.username == username
-            if (same) known!!.password else ""
-        }
-        app.saveConfig(ConfigParser.create(url, username, password))
-        null
-    } catch (error: ConfigException) {
-        activity.getString(
-            when (error.problem) {
-                ConfigProblem.NOT_HTTPS -> R.string.problem_https
-                ConfigProblem.URL_HAS_ACCOUNT -> R.string.problem_url_account
-                ConfigProblem.URL_HAS_QUERY -> R.string.problem_url_query
-                ConfigProblem.BAD_USERNAME -> R.string.problem_username
-                ConfigProblem.BAD_PASSWORD -> R.string.problem_password
-                else -> R.string.problem_url
+    private fun repeatBinding(view: View, shown: Pair<BindingCard?, Binding>) {
+        val current = visit
+        view.postDelayed({
+            if (visit != current) return@postDelayed
+            val visible = activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (visible) followBinding(view, shown) else repeatBinding(view, shown)
+        }, BINDING_REFRESH_MS)
+    }
+
+    private fun bindingView(card: BindingCard?, binding: Binding): View {
+        // Without the key nobody knows whether the server still accepts it.
+        if (card == null) return text(activity.getString(R.string.binding_unavailable, app.origin.host))
+        val state = activity.getString(
+            when (binding) {
+                Binding.BOUND -> R.string.binding_bound
+                Binding.PASSWORD -> R.string.binding_password
+                Binding.UNBOUND -> R.string.binding_unbound
             },
         )
-    } catch (error: Exception) {
-        activity.getString(R.string.form_failed, error.javaClass.simpleName)
+        return codeAndText(card.code, card.url, activity.getString(R.string.binding_details, app.origin.host, state, card.checkCode))
     }
 
     private fun showAudio() {
@@ -273,7 +217,6 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
             if (controller == null) {
                 appendLine("播放：安全模式，播放器未启动")
             } else {
-                appendLine("服务器：${controller.configuredHost.ifEmpty { "未读取" }}")
                 appendLine("播放：${controller.status}")
                 controller.player?.videoFormat?.let { appendLine("画面：${it.width}×${it.height} ${it.codecs.orEmpty()}") }
                 controller.audioTracks().forEach {
@@ -312,29 +255,22 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
             content.addView(this)
         }
 
-    private fun label(text: String): TextView = TextView(activity, null, 0, R.style.Maintenance_Label).apply {
+    private fun label(text: String): TextView = text(text).also(content::addView)
+
+    private fun text(text: String) = TextView(activity, null, 0, R.style.Maintenance_Label).apply {
         this.text = text
         setPadding(0, dp(4), 0, dp(12))
-        content.addView(this)
     }
 
-    private fun input(label: Int, type: Int): EditText {
-        label(activity.getString(label))
-        return EditText(activity).apply {
-            inputType = type
-            textSize = 22f
-            setTextColor(activity.getColor(android.R.color.white))
-            layoutParams = LinearLayout.LayoutParams(dp(760), LinearLayout.LayoutParams.WRAP_CONTENT)
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            isSaveEnabled = false
-            // Keys pressed on the on-screen keyboard never reach the activity.
-            doAfterTextChanged { if (isOpen) activity.onMaintenanceActivity() }
-            content.addView(this)
-        }
-    }
-
-    private fun hideKeyboard() {
-        activity.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(panel.windowToken, 0)
+    private fun codeAndText(code: Bitmap, url: String, text: String) = LinearLayout(activity).apply {
+        val image = ImageView(activity)
+        image.setImageBitmap(code)
+        image.contentDescription = url
+        addView(image, LinearLayout.LayoutParams(dp(200), dp(200)))
+        val label = TextView(activity, null, 0, R.style.Maintenance_Label)
+        label.text = text
+        label.setPadding(dp(24), 0, 0, dp(12))
+        addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
     }
 
     private fun toast(text: String) = Toast.makeText(activity, text, Toast.LENGTH_LONG).show()
@@ -342,6 +278,6 @@ class MaintenancePanel(private val activity: MainActivity, private val panel: Vi
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
 
     private companion object {
-        const val QR_SIZE = 400
+        const val BINDING_REFRESH_MS = 3_000L
     }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds everything the emulator test needs in a work directory: test media, a
-# throwaway CA, the relay with one account, and the release build of the app.
+# throwaway CA, the relay with one Basic account, and the release build of the app.
 # The app trusts system certificates only, so this build adds the test CA. It is
 # made from a copy of the sources and must never be published.
 # Usage: prepare.sh <work directory> [suite]
@@ -36,7 +36,8 @@ for track in 1:440 2:880; do
 done
 for pid in "${pids[@]}"; do wait "$pid"; done
 
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=E2E Test CA" -keyout ca.key -out ca.pem 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=E2E Test CA" -addext keyUsage=critical,keyCertSign \
+  -keyout ca.key -out ca.pem 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=relay.test" -keyout leaf.key -out leaf.csr 2>/dev/null
 printf 'subjectAltName=DNS:relay.test\nextendedKeyUsage=serverAuth\n' > leaf.ext
 openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile leaf.ext -out leaf.pem 2>/dev/null
@@ -49,11 +50,11 @@ cat > relay.json <<J
  "tls": {"enabled": true, "server_name": "relay.test", "cert_file": "chain.pem", "key_file": "leaf.key"},
  "auth": {"enabled": true, "users_file": "users-e2e.json"}}
 J
-openssl rand -hex 16 > password
-# The relay reads passwords from a terminal only.
+# The first start needs an account, since no TV is bound yet. Nobody uses it. The
+# relay reads passwords from a terminal only.
 python3 - <<'P'
 import os, pty, sys, time
-password = open("password", "rb").read()
+password = os.urandom(16).hex().encode() + b"\n"
 pid, fd = pty.fork()
 if pid == 0:
     os.execv("./relay", ["./relay", "users", "-config", "relay.json", "add", "viewer"])
@@ -72,6 +73,7 @@ cp ca.pem "$main/raw/e2e_ca.pem"
 sed -i 's#<certificates src="system" />#&<certificates src="@raw/e2e_ca" />#' "$main/xml/network_security_config.xml"
 grep -q e2e_ca "$main/xml/network_security_config.xml"
 export LIVE_LAUNCHER_KEYSTORE=$work/throwaway.jks LIVE_LAUNCHER_KEYSTORE_PASSWORD=throwaway LIVE_LAUNCHER_KEY_ALIAS=throwaway
+export LIVE_LAUNCHER_ORIGIN=relay.test:8443
 rm -f throwaway.jks
 keytool -genkeypair -keystore throwaway.jks -storepass throwaway -alias throwaway \
   -keyalg RSA -keysize 2048 -validity 2 -dname CN=throwaway

@@ -1,8 +1,6 @@
 package io.github.bitterorange.livelauncher
 
 import android.app.Application
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.util.Log
@@ -11,7 +9,10 @@ import io.github.bitterorange.livelauncher.config.ConfigStore
 import io.github.bitterorange.livelauncher.config.AesGcmCipher
 import io.github.bitterorange.livelauncher.config.AndroidKeySource
 import io.github.bitterorange.livelauncher.config.SecretCipher
-import io.github.bitterorange.livelauncher.config.ServerConfig
+import io.github.bitterorange.livelauncher.device.AndroidKeyPairSource
+import io.github.bitterorange.livelauncher.device.DeviceKey
+import io.github.bitterorange.livelauncher.device.DeviceSession
+import io.github.bitterorange.livelauncher.device.KeyPairSource
 import io.github.bitterorange.livelauncher.network.AuthGate
 import io.github.bitterorange.livelauncher.player.PlaybackController
 import io.github.bitterorange.livelauncher.recovery.AppState
@@ -20,10 +21,17 @@ import io.github.bitterorange.livelauncher.recovery.CrashHandler
 import io.github.bitterorange.livelauncher.config.StoredConfig
 import io.github.bitterorange.livelauncher.home.HomeSetup
 import io.github.bitterorange.livelauncher.home.HomeSetupService
+import io.github.bitterorange.livelauncher.ui.BindingCard
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+
+/** How this television gets its programme. */
+enum class Binding { BOUND, PASSWORD, UNBOUND }
 
 /**
  * Process-wide objects. Everything heavier than plain preferences is created on
@@ -36,9 +44,41 @@ open class App : Application() {
     val configStore by lazy { ConfigStore(noBackupFilesDir, createCipher()) }
     val background: Executor by lazy { createExecutor() }
 
-    private val gateDelegate = lazy { AuthGate(state.gate, SystemClock::elapsedRealtime) }
-    private val controllerDelegate = lazy { createController(gateDelegate.value) }
-    val controller: PlaybackController by controllerDelegate
+    /** The server that was chosen when the app was built. */
+    val origin: HttpUrl = "https://${BuildConfig.ORIGIN}/".toHttpUrl()
+    val deviceKey by lazy { DeviceKey(createKeyPairSource()) }
+    val controller by lazy {
+        val gate = AuthGate(state.gate, SystemClock::elapsedRealtime)
+        val http = createHttpClient()
+        PlaybackController(
+            context = this,
+            gate = gate,
+            session = DeviceSession(origin, deviceKey, gate, http, SystemClock::elapsedRealtime),
+            bound = state::bound,
+            passwordFails = state::passwordFails,
+            loadConfig = { configStore.load() },
+            background = background,
+            audioPreference = { state.audio },
+            baseClient = http,
+        )
+    }
+
+    /** Reads the keystore, so not on the main thread. */
+    fun binding(): Binding = when {
+        state.bound -> Binding.BOUND
+        !state.passwordFails && configStore.load() is StoredConfig.Ready -> Binding.PASSWORD
+        else -> Binding.UNBOUND
+    }
+
+    @Volatile private var card: BindingCard? = null
+
+    /** Null while the keystore does not answer. Not on the main thread. */
+    fun bindingCard(): BindingCard? = try {
+        val identity = deviceKey.identity()
+        card?.takeIf { it.identity === identity } ?: BindingCard(origin, identity).also { card = it }
+    } catch (_: Exception) {
+        null
+    }
 
     /** The running "set as default home screen", if any. Main thread only. */
     internal var homeSetup: HomeSetup? = null
@@ -49,7 +89,7 @@ open class App : Application() {
         homeSetup?.let { if (it.reuse()) return it }
         val address = HomeSetup.homeAddress(this) ?: return null
         val setup = try {
-            HomeSetup(this, address, { configStore.load() is StoredConfig.Ready }) {
+            HomeSetup(this, address, { binding() != Binding.UNBOUND }) {
                 homeSetup = null
                 HomeSetupService.stop()
             }
@@ -73,16 +113,6 @@ open class App : Application() {
         if (!BuildConfig.DEBUG) Log.setLogLevel(Log.LOG_LEVEL_OFF)
     }
 
-    /** Called from the setup form and from the adb provider, on any thread but main. */
-    fun saveConfig(config: ServerConfig) {
-        configStore.save(config)
-        Handler(Looper.getMainLooper()).post {
-            gateDelegate.value.onCredentialsChanged()
-            // Creating the player is the activity's decision (safe mode).
-            if (controllerDelegate.isInitialized()) controller.onConfigSaved()
-        }
-    }
-
     protected open fun installCrashHandler() {
         Thread.setDefaultUncaughtExceptionHandler(CrashHandler(crashNote, BuildConfig.VERSION_NAME))
     }
@@ -91,11 +121,7 @@ open class App : Application() {
 
     protected open fun createExecutor(): Executor = Executors.newSingleThreadExecutor()
 
-    protected open fun createController(gate: AuthGate) = PlaybackController(
-        context = this,
-        gate = gate,
-        loadConfig = { configStore.load() },
-        background = background,
-        audioPreference = { state.audio },
-    )
+    protected open fun createKeyPairSource(): KeyPairSource = AndroidKeyPairSource()
+
+    protected open fun createHttpClient() = OkHttpClient()
 }

@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import io.github.bitterorange.livelauncher.device.NotBoundException
 import io.github.bitterorange.livelauncher.network.AuthGate
 import io.github.bitterorange.livelauncher.network.ForeignOriginException
 
@@ -15,9 +16,9 @@ import io.github.bitterorange.livelauncher.network.ForeignOriginException
 @OptIn(UnstableApi::class)
 class RelayLoadPolicy(private val gate: AuthGate) : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-        if (generateSequence<Throwable>(info.exception) { it.cause }.any { it is ForeignOriginException }) {
-            return C.TIME_UNSET
-        }
+        val hopeless = generateSequence<Throwable>(info.exception) { it.cause }
+            .any { it is ForeignOriginException || it is NotBoundException }
+        if (hopeless) return C.TIME_UNSET
         return when (Failure.of(info.exception)) {
             // Two simultaneous logins elsewhere cause a one-second 429; ride it out.
             Failure.RATE_LIMITED -> gate.remainingMs()

@@ -150,12 +150,13 @@ func (c *config) resolvePaths() {
 		}
 		*path = filepath.Clean(*path)
 	}
+	c.auth.devicesFile = filepath.Join(c.baseDir, ".devices.json")
 }
 
 func parseConfigFlags(args []string, values *fileConfig) (configFlags, error) {
 	flags := flag.NewFlagSet("tvb-transfer", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: tvb-transfer [options]\n       tvb-transfer setup\n       tvb-transfer users [-config file] add|passwd|disable|enable <username>\n       tvb-transfer users [-config file] list\n       tvb-transfer tls-check -cert chain.pem -key key.pem -server-name hostname\n       tvb-transfer service install|uninstall|start|stop|restart|status|print-unit [service options]\n\nHTTPS and account authentication are enabled by default; see README.md and CERTIFICATES.md.\n\nOptions:")
+		fmt.Fprintln(flags.Output(), "Usage: tvb-transfer [options]\n       tvb-transfer setup\n       tvb-transfer users [-config file] add|passwd|disable|enable <username>\n       tvb-transfer users [-config file] list\n       tvb-transfer devices [-config file] invite|add|revoke|list\n       tvb-transfer tls-check -cert chain.pem -key key.pem -server-name hostname\n       tvb-transfer service install|uninstall|start|stop|restart|status|print-unit [service options]\n\nHTTPS and account authentication are enabled by default; see README.md and CERTIFICATES.md.\n\nOptions:")
 		flags.PrintDefaults()
 	}
 	var options configFlags
@@ -296,7 +297,7 @@ func validateConfig(values fileConfig, probeSegments int) (cfg config, err error
 	if err != nil {
 		return cfg, err
 	}
-	cfg.auth = authOptions{enabled: values.Auth.Enabled, usersFile: values.Auth.UsersFile}
+	cfg.auth = authOptions{enabled: values.Auth.Enabled, usersFile: values.Auth.UsersFile, serverName: cfg.tls.serverName}
 	if cfg.auth.enabled && !cfg.tls.enabled {
 		return cfg, errors.New("auth.enabled requires tls.enabled; Basic credentials must not be served over plaintext HTTP")
 	}

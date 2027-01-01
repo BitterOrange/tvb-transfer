@@ -48,6 +48,23 @@ class AuthGateTest {
     }
 
     @Test
+    fun aLongerRejectionDoesNotHideARateLimit() {
+        val gate = gate()
+        gate.onUnauthorized()
+        gate.onRateLimited(42)
+        assertEquals(60_000L, gate.remainingMs())
+        assertEquals(AuthGate.Reason.UNAUTHORIZED, gate.closedReason())
+        assertEquals(42_000L, gate.limitedMs())
+        assertEquals("over a restart", 42_000L, gate().limitedMs())
+        gate.onCredentialsChanged()
+        assertEquals(42_000L, gate.remainingMs())
+        assertEquals(AuthGate.Reason.RATE_LIMITED, gate.closedReason())
+        time += 42_000
+        gate.check()
+        assertEquals(0L, gate.limitedMs())
+    }
+
+    @Test
     fun boundsRetryAfter() {
         for ((header, expected) in listOf(null to 60_000L, 0L to 1_000L, -5L to 1_000L, 99_999L to 300_000L)) {
             store.state = null

@@ -23,7 +23,12 @@ class AppState(private val context: Context) {
             if (preferences.getInt("gate_boot", -1) != bootCount()) return null
             val reason = AuthGate.Reason.entries.firstOrNull { it.name == preferences.getString("gate_reason", null) }
                 ?: return null
-            return AuthGate.State(reason, preferences.getLong("gate_until", 0), preferences.getInt("gate_rejections", 0))
+            return AuthGate.State(
+                reason,
+                preferences.getLong("gate_until", 0),
+                preferences.getInt("gate_rejections", 0),
+                preferences.getLong("gate_limited_until", 0),
+            )
         }
 
         override fun save(state: AuthGate.State) = preferences.edit(commit = true) {
@@ -31,8 +36,19 @@ class AppState(private val context: Context) {
             putString("gate_reason", state.reason?.name)
             putLong("gate_until", state.until)
             putInt("gate_rejections", state.rejections)
+            putLong("gate_limited_until", state.limitedUntil)
         }
     }
+
+    /** The server accepted the device key the last time it was asked. */
+    var bound: Boolean
+        get() = preferences.getBoolean("bound", false)
+        set(value) = preferences.edit(commit = true) { putBoolean("bound", value) }
+
+    /** The password from before devices were bound did not work the last time it was used. */
+    var passwordFails: Boolean
+        get() = preferences.getBoolean("password_fails", false)
+        set(value) = preferences.edit(commit = true) { putBoolean("password_fails", value) }
 
     var audio: AudioPreference?
         get() {

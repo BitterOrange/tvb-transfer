@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"unicode/utf8"
 )
@@ -35,38 +36,44 @@ func validateUsername(username string) error {
 	return nil
 }
 
-func loadUserDatabase(path string) (map[string]authUser, error) {
+// readAccountJSON decodes a small private file strictly. what names it in
+// errors, fields lists every permitted member.
+func readAccountJSON(path, what string, fields []string, target any) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("read user database: %w", err)
+		return fmt.Errorf("read %s: %w", what, err)
 	}
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("user database must be a regular file")
+		return fmt.Errorf("%s must be a regular file", what)
 	}
 	body, err := io.ReadAll(io.LimitReader(file, maxUserDatabaseBytes+1))
 	if err != nil {
-		return nil, errors.New("could not read user database")
+		return fmt.Errorf("could not read %s", what)
 	}
 	if len(body) > maxUserDatabaseBytes {
-		return nil, errors.New("user database exceeds 1 MiB")
+		return fmt.Errorf("%s exceeds 1 MiB", what)
 	}
 	body = bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})
 	if !utf8.Valid(body) {
-		return nil, errors.New("user database must be valid UTF-8")
+		return fmt.Errorf("%s must be valid UTF-8", what)
 	}
-	if err := uniqueAccountJSON(body); err != nil {
-		return nil, err
+	if err := uniqueAccountJSON(body, what, fields); err != nil {
+		return err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
-	var database userDatabase
-	if err := decoder.Decode(&database); err != nil {
-		return nil, fmt.Errorf("invalid user database JSON: %w", err)
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("invalid %s JSON: %w", what, err)
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, errors.New("user database must contain exactly one JSON object")
+	return nil
+}
+
+func loadUserDatabase(path string) (map[string]authUser, error) {
+	var database userDatabase
+	if err := readAccountJSON(path, "user database", []string{"version", "users", "username", "password_hash", "disabled"}, &database); err != nil {
+		return nil, err
 	}
 	if database.Version != 1 || database.Users == nil {
 		return nil, errors.New("user database requires version=1 and a users array")
@@ -89,16 +96,16 @@ func loadUserDatabase(path string) (map[string]authUser, error) {
 
 // encoding/json permits repeated object members. Reject ambiguous files and
 // nulls before normal schema decoding; account configuration has no nulls.
-func uniqueAccountJSON(body []byte) error {
+func uniqueAccountJSON(body []byte, what string, fields []string) error {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	var value func() error
 	value = func() error {
 		token, err := decoder.Token()
 		if err != nil {
-			return errors.New("invalid user database JSON")
+			return fmt.Errorf("invalid %s JSON", what)
 		}
 		if token == nil {
-			return errors.New("user database fields cannot be null")
+			return fmt.Errorf("%s fields cannot be null", what)
 		}
 		delimiter, compound := token.(json.Delim)
 		if !compound {
@@ -110,16 +117,14 @@ func uniqueAccountJSON(body []byte) error {
 			for decoder.More() {
 				key, err := decoder.Token()
 				if err != nil {
-					return errors.New("invalid user database JSON")
+					return fmt.Errorf("invalid %s JSON", what)
 				}
 				name, ok := key.(string)
 				if !ok || keys[name] {
-					return errors.New("user database contains duplicate JSON fields")
+					return fmt.Errorf("%s contains duplicate JSON fields", what)
 				}
-				switch name {
-				case "version", "users", "username", "password_hash", "disabled":
-				default:
-					return errors.New("user database contains an unknown JSON field")
+				if !slices.Contains(fields, name) {
+					return fmt.Errorf("%s contains an unknown JSON field", what)
 				}
 				keys[name] = true
 				if err := value(); err != nil {
@@ -127,7 +132,7 @@ func uniqueAccountJSON(body []byte) error {
 				}
 			}
 			if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
-				return errors.New("invalid user database JSON")
+				return fmt.Errorf("invalid %s JSON", what)
 			}
 		case '[':
 			for decoder.More() {
@@ -136,10 +141,10 @@ func uniqueAccountJSON(body []byte) error {
 				}
 			}
 			if end, err := decoder.Token(); err != nil || end != json.Delim(']') {
-				return errors.New("invalid user database JSON")
+				return fmt.Errorf("invalid %s JSON", what)
 			}
 		default:
-			return errors.New("invalid user database JSON")
+			return fmt.Errorf("invalid %s JSON", what)
 		}
 		return nil
 	}
@@ -147,7 +152,7 @@ func uniqueAccountJSON(body []byte) error {
 		return err
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return errors.New("user database must contain exactly one JSON object")
+		return fmt.Errorf("%s must contain exactly one JSON object", what)
 	}
 	return nil
 }

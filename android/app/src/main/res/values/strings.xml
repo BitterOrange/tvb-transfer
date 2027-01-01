@@ -6,8 +6,9 @@
     <string name="status_connecting">正在连接…</string>
     <string name="status_buffering">画面稍等一下…</string>
     <string name="status_starting">正在启动，请稍等…</string>
-    <string name="status_needs_setup">还没有设置好\n请联系家人\n（设置的人：按确认键打开菜单）</string>
     <string name="status_safe_mode">正在恢复，请稍等…</string>
+    <string name="status_keystore">正在恢复，请稍等</string>
+    <string name="status_keystore_help">一直这样时，请联系家人\n（设置的人：按确认键打开菜单）</string>
     <string name="status_no_action">不用操作，会自动恢复</string>
     <string name="status_retry_in">%1$d 秒后自动重试</string>
 
@@ -20,31 +21,25 @@
     <string name="failure_clock_long">时间或证书有问题\n请联系家人</string>
     <string name="failure_tls">服务器证书或地址有问题\n请联系家人</string>
 
+    <string name="binding_title">电视还没有绑定\n请联系家人</string>
+    <string name="binding_check_code">核对码</string>
+    <string name="binding_help">家人用手机扫码，填核对码和邀请码；\n也可以把画面拍照发给家人。\n（设置的人：按确认键打开菜单）</string>
+    <string name="binding_bound">已绑定</string>
+    <string name="binding_password">使用旧密码播放</string>
+    <string name="binding_unbound">未绑定</string>
+    <string name="binding_loading">正在读取…</string>
+    <string name="binding_details">服务器：%1$s\n状态：%2$s\n核对码：%3$s\n\n绑定：手机扫码，填核对码和邀请码；\n也可以把画面拍照发给家人。</string>
+    <string name="binding_unavailable">服务器：%1$s\n暂时读不到这台电视的密钥，正在重试，请稍等。</string>
+
     <string name="maintenance_title">维护</string>
     <string name="maintenance_resume">继续播放</string>
     <string name="maintenance_settings">系统设置</string>
-    <string name="maintenance_server">服务器与账号</string>
+    <string name="maintenance_binding">绑定电视</string>
     <string name="maintenance_home">设为默认桌面</string>
     <string name="maintenance_audio">音轨</string>
     <string name="maintenance_diagnostics">诊断信息</string>
     <string name="back">返回</string>
     <string name="settings_unavailable">这台设备没有打开系统设置的入口</string>
-
-    <string name="form_url">播放地址</string>
-    <string name="form_url_hint">https://tvb.example.com:8443/hls/live.m3u8</string>
-    <string name="form_username">用户名</string>
-    <string name="form_password">密码</string>
-    <string name="form_password_keep_hint">不修改请留空</string>
-    <string name="form_save">保存</string>
-    <string name="form_saving">正在保存…</string>
-    <string name="form_saved">已保存</string>
-    <string name="form_failed">保存失败，请重试（%1$s）</string>
-    <string name="problem_url">播放地址不正确</string>
-    <string name="problem_https">播放地址必须以 https:// 开头</string>
-    <string name="problem_url_account">播放地址里不能包含用户名或密码</string>
-    <string name="problem_url_query">播放地址里不能包含 ? 或 #</string>
-    <string name="problem_username">用户名不正确</string>
-    <string name="problem_password">请输入密码</string>
 
     <string name="home_scan">1. 手机连接同一个 Wi-Fi，扫描二维码。\n2. 在下面打开开发者选项，进入“无线调试”并打开，再选“使用配对码配对设备”。\n3. 把电视上的配对码填到手机页面，按手机上的提示操作。\n\n没有“开发者选项”时，先打开“关于”，在“Android TV 操作系统版本号”上连按 7 次确认键。\n“无线调试”打开后又自动关闭时，请让电视连接 Wi-Fi，只接网线不行。</string>
     <string name="home_no_network">没有可用的家庭网络。请先连接 Wi-Fi。</string>
@@ -62,7 +57,7 @@
     <string name="home_working">正在处理，请不要关闭电视…</string>
     <string name="home_disabled">完成。按遥控器的 Home 键会进入直播桌面。\n请保持“USB 调试”和“无线调试”开启，以后需要恢复时会用到。</string>
     <string name="home_restored">完成。原来的桌面已经恢复。</string>
-    <string name="home_not_configured">还没有设置播放地址和账号。请先设置好并确认能播放，再停用原来的桌面。</string>
+    <string name="home_not_configured">这台电视还没有绑定。请先绑定并确认能播放，再停用原来的桌面。</string>
     <string name="home_not_launcher">这个版本的直播桌面不能作为默认桌面，请安装正式版。没有做任何改动。</string>
     <string name="home_unknown_device">这台设备上没有找到 Google TV 的桌面。没有做任何改动。</string>
     <string name="home_wifi">这台电视的 Wi-Fi 是开机向导保存的，停用后可能会断网。没有做任何改动。\n建议先在电视上“忘记”这个 Wi-Fi，再从“设置 → 网络”重新连接，然后重试。\n如果选择继续后网络断开：先不要重启电视，重新连接 Wi-Fi、打开“无线调试”，再重新打开“设为默认桌面”扫码，重做一次。</string>

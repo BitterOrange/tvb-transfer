@@ -3,21 +3,32 @@ package io.github.bitterorange.livelauncher
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.children
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import io.github.bitterorange.livelauncher.config.ProvisionProvider
 import io.github.bitterorange.livelauncher.player.PlaybackStatus
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +36,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 class MainActivityTest {
@@ -51,13 +64,163 @@ class MainActivityTest {
         key(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, downTime)
     }
 
+    /** A television with a picture of 1920 × 1080. */
     @Test
-    fun asksForSetupWithoutConfigurationAndLetsTheScreenSleep() {
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun showsTheBindingScreenByItselfAndLetsTheScreenSleep() = checkBindingScreen()
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theBindingScreenHasRoomForLargeText() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        checkBindingScreen()
+    }
+
+    private fun checkBindingScreen() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         idle(0)
-        assertEquals(app.getString(R.string.status_needs_setup), activity.title())
+        val binding = activity.findViewById<ViewGroup>(R.id.binding)
+        assertTrue(binding.isShown)
+        assertFalse(activity.findViewById<View>(R.id.message).isShown)
+        val identity = app.deviceKey.identity()
+        val code = activity.findViewById<TextView>(R.id.binding_code)
+        assertEquals(identity.checkCode, code.text.toString().replace(" ", ""))
+        val picture = binding.findViewById<ImageView>(R.id.binding_qr)
+        assertEquals(app.origin.newBuilder().encodedPath("/bind").addQueryParameter("d", identity.id).build().toString(), read(picture))
         val flags = activity.window.attributes.flags
         assertEquals(0, flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val texts = (code.parent as ViewGroup).children.toList()
+        val places = (listOf<View>(picture) + texts).map { view -> Rect().also { assertTrue(view.getGlobalVisibleRect(it)) } }
+        for ((i, a) in places.withIndex()) {
+            assertTrue("inside the picture: $a", Rect(48, 27, 1872, 1053).contains(a))
+            for (b in places.drop(i + 1)) assertFalse("$a overlaps $b", Rect.intersects(a, b))
+        }
+        for (text in texts) assertFalse((text as TextView).layout.height > text.height)
+    }
+
+    /** Reads the code as a phone would, from the picture on the screen. */
+    private fun read(image: ImageView): String {
+        val bitmap = (image.drawable as BitmapDrawable).bitmap
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        assertEquals("a white margin", Color.WHITE, pixels[bitmap.width * 10 + 10])
+        val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+        // Without the hint the search for the code fails for about one random key in 200.
+        val hints = mapOf(DecodeHintType.PURE_BARCODE to true)
+        return QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), hints).text
+    }
+
+    @Test
+    fun theBindingPageTellsHowThisTelevisionPlays() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.openHidden()
+        fun page(): String {
+            activity.menu().single { it.text == app.getString(R.string.maintenance_binding) }.performClick()
+            idle(0)
+            val content = activity.findViewById<LinearLayout>(R.id.maintenance_content)
+            val row = content.children.filterIsInstance<LinearLayout>().singleOrNull()
+            row?.let { assertEquals(app.bindingCard()!!.url, read(it.getChildAt(0) as ImageView)) }
+            val text = (row?.getChildAt(1) ?: content.getChildAt(1)) as TextView
+            activity.onBackPressedDispatcher.onBackPressed()
+            return text.text.toString()
+        }
+        val code = app.bindingCard()!!.checkCode
+        assertTrue(page().run { contains("未绑定") && contains(code) && contains(app.origin.host) })
+        app.keys.storeConfig(app.noBackupFilesDir, "https://tvb.example.com:8443/hls/live.m3u8", "viewer", "x")
+        assertTrue(page().contains("使用旧密码播放"))
+        app.state.passwordFails = true
+        assertTrue("a refused password is no way to watch", page().contains("未绑定"))
+        app.state.bound = true
+        assertTrue(page().contains("状态：已绑定"))
+        assertSame("made once", app.bindingCard(), app.bindingCard())
+    }
+
+    @Test
+    fun aKeystoreWithoutAnswerNeverHidesTheMenu() {
+        app.pairs.error = java.security.UnrecoverableKeyException("busy")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle(0)
+        assertFalse("no screen without a code", activity.findViewById<View>(R.id.binding).isShown)
+        assertEquals(app.getString(R.string.status_keystore), activity.title())
+        activity.openHidden()
+        activity.menu().single { it.text == app.getString(R.string.maintenance_binding) }.performClick()
+        idle(0)
+        assertTrue(activity.panelVisible())
+        assertEquals(0, app.pairs.made)
+    }
+
+    @Test
+    fun aSilentKeystoreAsksNobodyToBind() {
+        app.state.bound = true
+        app.answer = 200
+        app.body = """{"nonce":"x"}"""
+        app.pairs.error = java.security.UnrecoverableKeyException("busy")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle(0)
+        assertEquals(app.getString(R.string.status_starting), activity.title())
+        idle(60)
+        assertEquals(PlaybackStatus.KeystoreSilent, activity.controllerOrNull()?.status)
+        assertEquals(app.getString(R.string.status_keystore), activity.title())
+        assertTrue(activity.findViewById<View>(R.id.message).isShown)
+        assertFalse(activity.findViewById<View>(R.id.binding).isShown)
+        activity.key(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN)
+        assertTrue("OK opens the menu", activity.panelVisible())
+        activity.key(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP)
+        activity.closeMaintenance()
+        app.pairs.error = null
+        app.answer = 404 // Now the server says that it does not know this device.
+        idle(60)
+        assertTrue(activity.findViewById<View>(R.id.binding).isShown)
+        assertFalse(activity.findViewById<View>(R.id.message).isShown)
+    }
+
+    @Test
+    fun theOpenBindingPageShowsThatThePhoneWasSuccessful() {
+        app.answer = 500 // So that only this test changes the state.
+        app.pairs.error = java.security.UnrecoverableKeyException("busy")
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        activity.openHidden()
+        activity.menu().single { it.text == app.getString(R.string.maintenance_binding) }.performClick()
+        idle(0)
+        val content = activity.findViewById<LinearLayout>(R.id.maintenance_content)
+        fun text() = ((content.getChildAt(1) as? ViewGroup)?.getChildAt(1) ?: content.getChildAt(1)).let { (it as TextView).text }
+        assertFalse("nobody knows", text().contains("绑定"))
+        app.pairs.error = null
+        idle(4)
+        assertTrue(text().contains("未绑定"))
+        val before = content.getChildAt(1)
+        idle(10)
+        assertSame("nothing new, nothing drawn", before, content.getChildAt(1))
+        controller.pause()
+        app.state.bound = true
+        idle(10)
+        assertSame("not in the background", before, content.getChildAt(1))
+        controller.resume()
+        idle(4)
+        assertTrue(text().contains("状态：已绑定"))
+        assertEquals("title, state and one button", 3, content.childCount)
+        assertTrue(activity.menu().single().isFocused)
+        activity.onBackPressedDispatcher.onBackPressed()
+        val menu = content.children.toList()
+        idle(10)
+        assertEquals("the page was left", menu, content.children.toList())
+    }
+
+    @Test
+    fun diagnosticsNameNoAddressAndNoDevice() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        idle(0)
+        activity.openHidden()
+        activity.menu().single { it.text == app.getString(R.string.maintenance_diagnostics) }.performClick()
+        val text = activity.findViewById<LinearLayout>(R.id.maintenance_content).children
+            .filterIsInstance<TextView>().joinToString("\n") { it.text }
+        assertFalse(text.contains(app.origin.host))
+        assertFalse(text.contains(app.deviceKey.identity().id))
+        assertFalse(text.contains(app.deviceKey.identity().checkCode))
     }
 
     @Test
@@ -69,7 +232,7 @@ class MainActivityTest {
 
     @Test
     fun ordinaryAndUnknownKeysDoNothing() {
-        app.state.crashes.unfinishedStarts = 3 // Without a configuration OK would open the menu.
+        app.state.crashes.unfinishedStarts = 3 // Without a binding OK would open the menu.
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         val volume = setOf(24, 25, 164)
         for (keyCode in 1..KeyEvent.getMaxKeyCode()) {
@@ -123,14 +286,14 @@ class MainActivityTest {
     fun pagesCloseWhenIdleAndBackReturnsToTheMenu() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         activity.openHidden()
-        for (page in listOf(R.string.maintenance_audio, R.string.maintenance_diagnostics, R.string.maintenance_server)) {
+        for (page in listOf(R.string.maintenance_audio, R.string.maintenance_diagnostics, R.string.maintenance_binding)) {
             activity.menu().single { it.text == app.getString(page) }.performClick()
             activity.onBackPressedDispatcher.onBackPressed()
             assertTrue(activity.menu().any { it.text == app.getString(R.string.maintenance_resume) })
         }
-        activity.menu().single { it.text == app.getString(R.string.maintenance_server) }.performClick()
+        activity.menu().single { it.text == app.getString(R.string.maintenance_binding) }.performClick()
         idle(9 * 60)
-        assertTrue("typing a password takes time", activity.panelVisible())
+        assertTrue("finding a phone takes time", activity.panelVisible())
         idle(2 * 60)
         assertFalse(activity.panelVisible())
         activity.openHidden()
@@ -154,6 +317,7 @@ class MainActivityTest {
         assertNull(activity.controllerOrNull())
         idle(2)
         assertEquals("the automatic retry counts as a start", 4, app.state.crashes.unfinishedStarts)
+        idle(0)
         assertEquals(PlaybackStatus.NeedsSetup, activity.controllerOrNull()?.status)
     }
 
@@ -229,6 +393,8 @@ class MainActivityTest {
         assertEquals("android.permission.DUMP", provider.writePermission)
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(app.packageName)
         val candidates = manager.queryIntentActivities(home, PackageManager.MATCH_DEFAULT_ONLY).size
+        val data = manager.getApplicationInfo(app.packageName, PackageManager.GET_META_DATA).metaData
+        assertEquals(BuildConfig.ORIGIN, data.getString("io.github.bitterorange.livelauncher.ORIGIN"))
         assertEquals("only release builds are a home screen", if (BuildConfig.DEBUG) 0 else 1, candidates)
     }
 }
