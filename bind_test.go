@@ -33,11 +33,20 @@ func (r *deviceRig) expectPage(response *httptest.ResponseRecorder, status int, 
 	if response.Code != status {
 		r.t.Fatalf("status %d, want %d: %s", response.Code, status, body)
 	}
-	_, style, _ := strings.Cut(body, "<style>")
-	style, _, _ = strings.Cut(style, "</style>")
-	hash := sha256.Sum256([]byte(style))
 	policy := header.Get("Content-Security-Policy")
-	for _, part := range []string{"default-src 'none'", "'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "'", "form-action 'self'", "frame-ancestors 'none'"} {
+	hasCode := strings.Contains(body, `id="code"`)
+	if strings.Count(body, "<script>") != strings.Count(body, `id="code"`) || strings.Count(body, "<script") != strings.Count(body, "<script>") {
+		r.t.Fatal("the script belongs to the field for the code")
+	}
+	for element, directive := range map[string]string{"style": "style-src", "script": "script-src"} {
+		_, text, _ := strings.Cut(body, "<"+element+">")
+		text, _, _ = strings.Cut(text, "</"+element+">")
+		hash := sha256.Sum256([]byte(text))
+		if part := directive + " 'sha256-" + base64.StdEncoding.EncodeToString(hash[:]) + "';"; (element == "style" || hasCode) && !strings.Contains(policy, part) {
+			r.t.Fatalf("policy %q lacks %q", policy, part)
+		}
+	}
+	for _, part := range []string{"default-src 'none'", "form-action 'self'", "frame-ancestors 'none'"} {
 		if !strings.Contains(policy, part) {
 			r.t.Fatalf("policy %q lacks %q", policy, part)
 		}
@@ -45,7 +54,7 @@ func (r *deviceRig) expectPage(response *httptest.ResponseRecorder, status int, 
 	if header.Get("Cache-Control") != "no-store" || header.Get("X-Content-Type-Options") != "nosniff" || header.Get("Referrer-Policy") != "no-referrer" || header.Get("Content-Type") != "text/html; charset=utf-8" {
 		r.t.Fatalf("headers %v", header)
 	}
-	if strings.Contains(body, "<script") || strings.Contains(body, "src=") || strings.Contains(body, "http://") || strings.Contains(body, "https://") {
+	if strings.Contains(body, "src=") || strings.Contains(body, "http://") || strings.Contains(body, "https://") {
 		r.t.Fatal("the page loads something")
 	}
 	// What the policy or the design does not allow.
@@ -267,13 +276,13 @@ func TestBindingPageLimitsWriteFailures(t *testing.T) {
 	rig.expectPage(rig.post(form, "198.51.100.1:1"), http.StatusTooManyRequests, "尝试次数太多")
 }
 
-// Browsers hash the style with LF, whatever the checkout had.
+// Browsers hash the style and the script with LF, whatever the checkout had.
 func TestBindingPageWindowsCheckout(t *testing.T) {
 	unix := strings.ReplaceAll(bindSource, "\r\n", "\n")
 	_, want := parseBindPage(unix)
 	page, policy := parseBindPage(strings.ReplaceAll(unix, "\n", "\r\n"))
 	var body strings.Builder
-	if err := page.Execute(&body, bindPage{}); err != nil {
+	if err := page.Execute(&body, bindPage{Device: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	if policy != want || strings.Contains(body.String(), "\r") {

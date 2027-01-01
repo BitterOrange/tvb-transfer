@@ -174,6 +174,8 @@ class PromptLayerTest {
         assertFalse(screen.asksForBinding)
         assertEquals(app.getString(R.string.status_bound), screen.title.text.toString())
         screen.show(playing)
+        assertTrue("long enough to be read", screen.title.isVisible)
+        screen.show(playing, screen.now + 3_000)
         screen.assertNothingLeft()
     }
 
