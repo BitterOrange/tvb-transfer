@@ -631,6 +631,28 @@ def wait_text(wanted, limit=10):
         time.sleep(1)
 
 
+def focused():
+    """The texts of the entry that has the focus of the remote control."""
+    sh("uiautomator dump /data/local/tmp/ui.xml", check=False)
+    source = sh("cat /data/local/tmp/ui.xml; rm -f /data/local/tmp/ui.xml", check=False)
+    try:
+        nodes = ElementTree.fromstring(source.encode()).iter("node")
+    except ElementTree.ParseError:
+        return []
+    return [inner.get("text") for node in nodes if node.get("focused") == "true" for inner in node.iter("node") if inner.get("text")]
+
+
+def press(text, limit=60):
+    """Goes down to this entry and presses OK, as with the remote control. Some lists of
+    the system now and then ignore a tap."""
+    start = time.time()
+    while text not in (found := focused()):
+        assert time.time() - start < limit, f"no focus on {text!r}: {found}"
+        sh("input keyevent 20")
+        time.sleep(1)
+    sh("input keyevent 23")
+
+
 def choose(pattern, scrolls=0, limit=40):
     """Taps the entry with this text, after moving down the list if necessary."""
     start = time.time()
@@ -721,18 +743,11 @@ def open_pairing():
         if "Allow" in texts():
             choose("Always allow on this network")
             choose("Allow")
-    for attempt in range(4):
-        if attempt:
-            # The settings of this system sometimes ignore the entry right after the
-            # switch was turned on, also without the app. A new visit helps.
-            log("no pairing window, opening the page again")
-            sh("input keyevent 4")
-            time.sleep(3)
-            choose("Wireless debugging", scrolls=8, limit=90)
-        choose("Pair device with pairing code")
-        time.sleep(4)
-        if code := next((text for text in texts() if re.fullmatch(r"\d{6}", text)), None):
-            return code
+    press("Pair device with pairing code")
+    time.sleep(4)
+    if code := next((text for text in texts() if re.fullmatch(r"\d{6}", text)), None):
+        return code
+    report("logcat.txt", r"(?i)^(?!.*NodeInfoDumper).*(adbdebugging|adbd|pairing|tv\.settings|inputdispatcher)", 80)
     raise AssertionError(f"no pairing code: {list(texts())}")
 
 
